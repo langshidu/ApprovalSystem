@@ -111,3 +111,43 @@ def logout(response: Response, db=Depends(session)):
     db.sql("DELETE FROM auth_session WHERE token_hash=?", db.token)
     response.delete_cookie("sid")
     return {}
+
+
+@router.get("/me")
+def me(db=Depends(session)):
+    cfg = db.config()
+    return {
+        **db.me,
+        "csrf": db.csrf,
+        "quotes": cfg["quotes"],
+        "exceptions": cfg["exceptions"],
+        "people": db.all(
+            "SELECT id,name,department_id FROM user WHERE enabled=1 ORDER BY id"
+        ),
+    }
+
+
+@router.put("/me")
+def profile(p: dict, db=Depends(session)):
+    db.sql("UPDATE user SET email=? WHERE id=?", email(p.get("email")), db.uid)
+    if p.get("password"):
+        check(8 <= len(p["password"]) <= 128, "密码须为 8 至 128 位")
+        try:
+            hasher.verify(
+                db.sql("SELECT password_hash FROM user WHERE id=?", db.uid).scalar(),
+                p.get("old", ""),
+            )
+        except VerificationError:
+            check(False, "原密码错误")
+        db.sql(
+            "UPDATE user SET password_hash=? WHERE id=?",
+            hasher.hash(p["password"]),
+            db.uid,
+        )
+        db.sql(
+            "DELETE FROM auth_session WHERE user_id=? AND token_hash<>?",
+            db.uid,
+            db.token,
+        )
+    db.log("更新个人信息")
+    return {}
