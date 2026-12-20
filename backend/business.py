@@ -129,3 +129,33 @@ def purchase(db, aid, f, cfg):
         total += qty * prices[choice]
     check(total <= limit and estimate <= limit, "采购金额超过预算上限")
     return total, dict(estimated=estimate, budget=limit)
+
+
+def travel(db, aid, f):
+    start, end = day(f["start"]), day(f["end"])
+    days = (end - start).days + 1
+    check(days >= 1, "结束日期早于开始日期")
+    for k, label in [
+        ("origin", "出发地"),
+        ("destination", "目的地"),
+        ("transport", "交通方式"),
+    ]:
+        text(f[k], label)
+    companions = []
+    for uid in f.get("companions", []):
+        u = db.person(uid)
+        check(u and u["enabled"] and u["dept_enabled"], "同行人已停用")
+        companions.append(u["name"])
+    amount = sum(money(f[k]) for k in ["fare", "hotel", "other"])
+    db.sql(
+        "INSERT INTO travel_request VALUES(?,?,?,?,?,?,?,?)",
+        aid,
+        f["origin"],
+        f["destination"],
+        f["start"],
+        f["end"],
+        days,
+        amount,
+        dump(companions),
+    )
+    return amount, dict(days=days, companions=companions)
