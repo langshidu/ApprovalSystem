@@ -151,3 +151,136 @@ def profile(p: dict, db=Depends(session)):
         )
     db.log("更新个人信息")
     return {}
+
+
+@router.get("/admin")
+def admin(db=Depends(session)):
+    db.admin()
+    return dict(
+        roles=roles,
+        config=db.config(),
+        departments=db.all("SELECT * FROM department ORDER BY id"),
+        users=[
+            db.person(i) for (i,) in db.sql("SELECT id FROM user ORDER BY enabled,id")
+        ],
+        logs=db.all("""SELECT l.*,u.name FROM audit_log l JOIN user u ON u.id=l.actor_id
+                    WHERE application_id IS NULL ORDER BY l.id DESC LIMIT 100"""),
+    )
+
+
+@router.post("/admin/department")
+def department(p: dict, db=Depends(session)):
+    db.admin()
+    name = text(p.get("name"), "部门名", 40)
+    mid = p.get("manager_id") or None
+    enabled = int(bool(p.get("enabled", True)))
+    did = p.get("id")
+    if did:
+        if mid:
+            u = db.person(mid)
+            check(
+                u
+                and u["department_id"] == did
+                and u["enabled"]
+                and "部门负责人" in u["roles"],
+                "请选择本部门已启用的负责人",
+            )
+        if not enabled:
+            check(
+                not db.one(
+                    "SELECT id FROM user WHERE enabled AND department_id=?", did
+                ),
+                "请先移走或停用部门内的账号",
+            )
+        db.sql(
+            "UPDATE department SET name=?,manager_id=?,enabled=? WHERE id=?",
+            name,
+            mid,
+            enabled,
+            did,
+        )
+    else:
+        did = db.sql("INSERT INTO department(name) VALUES(?)", name).lastrowid
+    db.log("维护部门", dump([did, name, mid, enabled]))
+    return {"id": did}
+
+
+@router.post("/admin/user")
+def user(p: dict, db=Depends(session)):
+    db.admin()
+    uid, dep, sup, rights = (
+        p["id"],
+        p["department_id"],
+        p.get("supervisor_id") or None,
+        p["roles"],
+    )
+    enabled = int(bool(p["enabled"]))
+    check(db.person(uid) and uid != db.uid, "请由其他管理员调整本人权限")
+    check(
+        isinstance(rights, list) and rights and set(rights) <= set(roles),
+        "请选择有效角色",
+    )
+    check(db.one("SELECT id FROM department WHERE id=? AND enabled", dep), "部门未启用")
+    if db.one("SELECT id FROM department WHERE manager_id=?", uid):
+        check(
+            enabled
+            and dep == db.person(uid)["department_id"]
+            and "部门负责人" in rights,
+            "请先更换原部门负责人",
+        )
+    if not enabled:
+        check(
+            not db.one(
+                "SELECT id FROM approval_task WHERE approver_id=? AND status IN ('待审批','等待')",
+                uid,
+            ),
+            "该用户仍有审批任务",
+        )
+    seen = {uid}
+    current = sup
+    while current:
+        u = db.person(current)
+        check(current not in seen and u and u["enabled"], "上级关系循环或账号无效")
+        seen.add(current)
+        current = u["supervisor_id"]
+    db.sql(
+        "UPDATE user SET enabled=?,department_id=?,supervisor_id=? WHERE id=?",
+        enabled,
+        dep,
+        sup,
+        uid,
+    )
+    db.sql("DELETE FROM user_role WHERE user_id=?", uid)
+    for r in rights:
+        db.sql("INSERT INTO user_role VALUES(?,?)", uid, r)
+    db.sql("DELETE FROM auth_session WHERE user_id=?", uid)
+    db.log(
+        "用户授权",
+        dump(
+            dict(id=uid, department=dep, supervisor=sup, roles=rights, enabled=enabled)
+        ),
+    )
+    return {}
+
+
+@router.post("/admin/config")
+def config(p: dict, db=Depends(session)):
+    from backend.business import money
+
+    db.admin()
+    money(p["threshold"])
+    check(2 <= p["quotes"] <= 5 and isinstance(p["quotes"], int), "报价数量应为 2 至 5")
+    check(
+        set(p["exceptions"]) <= {"交通", "餐饮", "住宿", "办公", "其他"}, "费用类型错误"
+    )
+    for key, role in [
+        ("finance", "财务审批人"),
+        ("buyer", "采购审批人"),
+        ("chief", "企业负责人"),
+    ]:
+        u = db.person(p[key])
+        check(u and u["enabled"] and role in u["roles"], "请指定有效的" + role)
+    cfg = {k: p[k] for k in db.config()}
+    db.sql("UPDATE setting SET config=? WHERE id=1", dump(cfg))
+    db.log("系统配置", dump(cfg))
+    return {}
