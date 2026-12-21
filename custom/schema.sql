@@ -13,3 +13,12 @@ CREATE TABLE IF NOT EXISTS workflow_template(
 CREATE UNIQUE INDEX IF NOT EXISTS current_definition
     ON workflow_template(template_key)
     WHERE status='启用';
+
+CREATE TABLE IF NOT EXISTS workflow_field(
+    template_id INTEGER REFERENCES workflow_template, 
+    seq INTEGER,
+    field_key TEXT,
+    config TEXT,
+    PRIMARY KEY(template_id,seq),
+    UNIQUE(template_id,field_key)
+);
