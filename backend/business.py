@@ -254,3 +254,24 @@ def expense(db, aid, f, cfg):
             )
             db.sql("INSERT INTO receipt VALUES(?,?,?,1)", rid, fid, sha)
     return total, info
+
+
+def resolve(db, uid, role=None):
+    u = db.person(uid)
+    check(
+        u and u["enabled"] and u["dept_enabled"] and (not role or role in u["roles"]),
+        "审批人缺失、停用或角色不匹配",
+    )
+    if uid == db.uid:
+        # 轮到申请人自己审批时，改由符合条件的上级处理。
+        u = db.person(u["supervisor_id"])
+        check(
+            u
+            and u["enabled"]
+            and u["dept_enabled"]
+            and u["id"] != db.uid
+            and ("企业负责人" in u["roles"] or "部门负责人" in u["roles"]),
+            "本人不能自审，请配置有效上级",
+        )
+    check(set(u["roles"]) - {"系统管理员"}, "请另行授予业务权限")
+    return u["id"], u["name"]
