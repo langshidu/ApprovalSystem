@@ -1,0 +1,15 @@
+CREATE TABLE IF NOT EXISTS workflow_template(
+    id INTEGER PRIMARY KEY,
+    template_key TEXT,
+    version INTEGER,
+    name TEXT NOT NULL,
+    description TEXT, 
+    department_id INTEGER REFERENCES department, -- 所属部门，可为空
+    status TEXT CHECK(status IN ('草稿','启用','停用')), 
+    UNIQUE(template_key,version) -- 同一模板标识下版本号唯一
+);
+
+-- 每个 template_key 最多只能有一个启用版本，草稿和停用版本不受限制
+CREATE UNIQUE INDEX IF NOT EXISTS current_definition
+    ON workflow_template(template_key)
+    WHERE status='启用';
