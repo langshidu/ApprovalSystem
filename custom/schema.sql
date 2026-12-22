@@ -22,3 +22,12 @@ CREATE TABLE IF NOT EXISTS workflow_field(
     PRIMARY KEY(template_id,seq),
     UNIQUE(template_id,field_key)
 );
+
+CREATE TABLE IF NOT EXISTS workflow_node(
+    template_id INTEGER REFERENCES workflow_template, 
+    seq INTEGER, -- 审批节点执行顺序
+    name TEXT, 
+    rule TEXT,
+    target INTEGER REFERENCES user,
+    PRIMARY KEY(template_id,seq) -- 同一模板内节点顺序唯一
+);
