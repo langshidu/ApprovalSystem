@@ -75,3 +75,47 @@ def validate_definition(template):
         )
         if field["type"] == "单选":
             check(len(set(field["options"])) >= 2, "请填写至少两个不同的选项")
+
+# 把模板和对应的字段、审批步骤一起保存为草稿
+def create(db, template):
+    validate_definition(template)
+    # 编辑时另存一个版本，旧申请仍用原来的版本
+    if template.get("id"):
+        previous = get_template(db, template["id"])
+        # 同一模板的各个版本共用 template_key，每个版本有自己的 id
+        key = previous["template_key"]
+        version = db.sql(
+            "SELECT max(version)+1 FROM workflow_template WHERE template_key=?", key
+        ).scalar()
+    else:
+        # 用secret工具生成随机标识
+        key = secrets.token_hex(10)
+        version = 1
+
+    template_id = db.sql(
+        "INSERT INTO workflow_template VALUES(NULL,?,?,?,?,?,'草稿')",
+        key,
+        version,
+        template["name"],
+        template["description"],
+        template.get("department_id"),
+    ).lastrowid
+    # enumerate 的第二个参数设为 1，字段和审批步骤都从 1 开始编号
+    for position, field in enumerate(template["fields"], 1):
+        db.sql(
+            "INSERT INTO workflow_field VALUES(?,?,?,?)",
+            template_id,
+            position,
+            field["key"],
+            dump(field),
+        )
+    for position, node in enumerate(template["nodes"], 1):
+        db.sql(
+            "INSERT INTO workflow_node VALUES(?,?,?,?,?)",
+            template_id,
+            position,
+            node["name"],
+            node["rule"],
+            node.get("target") if node["rule"] == "指定用户" else None,
+        )
+    return template_id
