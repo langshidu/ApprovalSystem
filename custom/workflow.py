@@ -54,3 +54,24 @@ def definition(db, template_id):
         template_id,
     )
     return template
+
+# 保存前检查模板名称、表单字段和审批步骤
+def validate_definition(template):
+    text(template["name"], "模板名称", 50)
+    text(template["description"], "模板说明", 300)
+
+    fields = template["fields"]
+    check(1 <= len(fields) <= 30, "请设置 1 至 30 个字段")
+    check(2 <= len(template["nodes"]) <= 12, "请配置 2 至 12 个顺序节点")
+
+    # set 会去掉重复项，数量变少就说明有字段标识重复
+    keys = [field["key"] for field in fields]
+    check(len(keys) == len(set(keys)), "字段标识不能重复")
+    for field in fields:
+        key = field["key"]
+        check(
+            re.fullmatch("[A-Za-z][A-Za-z0-9_]{0,31}", key) and key not in RESERVED_KEYS,
+            f"字段标识无效：{key}",
+        )
+        if field["type"] == "单选":
+            check(len(set(field["options"])) >= 2, "请填写至少两个不同的选项")
