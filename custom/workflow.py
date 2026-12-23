@@ -179,3 +179,22 @@ def save(template: dict, db=Depends(session)):
     template_id = create(db, template)
     db.log("保存模板版本", f"{template_id} · {template['name']}")
     return {"id": template_id}
+
+
+# tid 是模板版本的 ID，action 只接受 publish（启用）和 disable（停用）
+@router.post("/{tid}/{action}")
+def change(tid: int, action: Literal["publish", "disable"], db=Depends(session)): # Literal限定操作名称只能是 publish 或 disable
+    db.admin()
+    template = get_template(db, tid)
+    if action == "publish":
+        # 每个版本单独保存，启用新版时只切换状态
+        db.sql(
+            "UPDATE workflow_template SET status='停用' WHERE template_key=? AND status='启用'",
+            template["template_key"],
+        )
+        status = "启用"
+    else:
+        status = "停用"
+    db.sql("UPDATE workflow_template SET status=? WHERE id=?", status, tid)
+    db.log(status + "模板", f"{tid} · {template['name']} v{template['version']}")
+    return {}
