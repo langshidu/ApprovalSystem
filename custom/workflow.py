@@ -154,3 +154,20 @@ def initialize_templates(db):
         ),
     )
     db.sql("UPDATE workflow_template SET status='启用' WHERE id=?", template_id)
+
+
+# Depends(session) 让 FastAPI 先调用 session 检查登录状态，再把返回值传给 db
+# https://fastapi.tiangolo.com/zh/tutorial/dependencies/ 使用依赖注入方法
+@router.get("")
+def listing(manage: bool = False, db=Depends(session)):
+
+    # 管理页查询全部版本，员工发起申请时只显示本部门可用的模板
+    if manage:
+        db.admin()
+    ids = db.all(
+        """SELECT id FROM workflow_template WHERE ? OR (status='启用' AND
+          (department_id IS NULL OR department_id=?)) ORDER BY id DESC""",
+        manage,
+        db.me["department_id"],
+    )
+    return [definition(db, x["id"]) for x in ids]
