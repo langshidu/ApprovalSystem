@@ -119,3 +119,38 @@ def create(db, template):
             node.get("target") if node["rule"] == "指定用户" else None,
         )
     return template_id
+
+# 首次建库时提供一份用章申请
+def initialize_templates(db):
+  
+    fields = [
+        dict(
+            key=key,
+            label=label,
+            type=kind,
+            required=required,
+            options=options,
+            limit=200,
+        )
+        for key, label, kind, required, options in [
+            ("document", "文件名称", "单行", True, []),
+            ("purpose", "用章事由", "多行", True, []),
+            ("seal", "印章类型", "单选", True, ["公章", "合同章"]),
+            ("date", "用章日期", "日期", True, []),
+            ("cost", "合同金额", "金额", False, []),
+            ("proof", "文件附件", "附件", True, []),
+        ]
+    ]
+    template_id = create(
+        db,
+        dict(
+            name="用章申请",
+            description="文件用印，依次交部门和行政审核",
+            fields=fields,
+            nodes=[
+                dict(name="部门审核", rule="部门负责人"),
+                dict(name="行政复核", rule="指定用户", target=8),
+            ],
+        ),
+    )
+    db.sql("UPDATE workflow_template SET status='启用' WHERE id=?", template_id)
