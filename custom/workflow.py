@@ -198,3 +198,47 @@ def change(tid: int, action: Literal["publish", "disable"], db=Depends(session))
     db.sql("UPDATE workflow_template SET status=? WHERE id=?", status, tid)
     db.log(status + "模板", f"{tid} · {template['name']} v{template['version']}")
     return {}
+
+#校验申请提交的表单值，并累计金额字段
+def validate_values(fields, values):
+    total = 0
+    for field in fields:
+        value = values.get(field["key"])
+        kind = field["type"]
+        if kind == "附件" and value is not None:
+            value = value["files"]
+        if value in (None, "", []):
+            check(not field["required"], "请填写" + field["label"])
+            continue
+        if kind == "日期":
+            day(value)
+        elif kind == "金额":
+            # money 是把元转成分的工具函数
+            total += money(value)
+        elif kind in ("单行", "多行"):
+            text(value, field["label"], field["limit"])
+    return total
+
+
+def validate_custom(db, form):
+    #草稿可能有变化，以提交时的设置为准
+    template = definition(db, form["template_id"])
+    check(template["status"] == "启用", "模板已停用，请重新选择")
+    check(
+        template["department_id"] in (None, db.me["department_id"]),
+        "请选择本部门可用的模板",
+    )
+    total = validate_values(template["fields"], form["values"])
+
+    path = []
+    for node in template["nodes"]:
+        if node["rule"] == "部门负责人":
+            approver = resolve(db, db.me["manager_id"], "部门负责人")
+        else:
+            check(node["target"] != db.uid, "指定审批人不能审批本人申请")
+            approver = resolve(db, node["target"], None)
+        # 使用解包运算符（Unpacking Operator）*,展开approver
+        path.append((node["name"], *approver))
+    
+    # 保存提交时的模板
+    return total, {"template": template}, path
