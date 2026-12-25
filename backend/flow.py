@@ -394,3 +394,86 @@ def decide(tid: int, p: dict, db=Depends(session)):
         return advance(db, a, t, action, opinion or "同意")
 
     return once(db, "decision/" + str(tid), p, apply)
+
+
+@router.get("/applications")
+def listing(
+    scope: str = "mine",
+    kind: str = "",
+    state: str = "",
+    keyword: str = "",
+    start: str = "",
+    end: str = "",
+    page: int = 1,
+    db=Depends(session),
+):
+    scopes = {
+        "mine": "a.applicant_id=?",
+        "pending": "EXISTS(SELECT 1 FROM approval_task t WHERE t.instance_id=a.id AND t.approver_id=? AND t.status='待审批')",
+        "done": "EXISTS(SELECT 1 FROM approval_task t WHERE t.instance_id=a.id AND t.approver_id=? AND t.status IN ('已同意','已驳回'))",
+    }
+    check(scope in scopes and 1 <= page < 100000, "筛选条件错误")
+    where = [scopes[scope]]
+    args = [db.uid]
+    for column, value in [("a.kind", kind), ("a.status", state)]:
+        if value:
+            where.append(column + "=?")
+            args.append(value)
+    if keyword:
+        where.append("instr(lower(a.title||a.application_no||u.name),lower(?))>0")
+        args.append(keyword)
+    for op, value in [(">=", start), ("<=", end)]:
+        if value:
+            where.append(
+                "date(coalesce(submitted_at,created_at),'+8 hours')" + op + "?"
+            )
+            args.append(value)
+    query = " WHERE " + " AND ".join(where)
+    n = db.sql(
+        "SELECT count(*) FROM application a JOIN user u ON u.id=a.applicant_id" + query,
+        *args,
+    ).scalar()
+    rows = db.all(
+        BASE
+        + query
+        + " ORDER BY coalesce(submitted_at,created_at) DESC,a.id DESC LIMIT 10 OFFSET ?",
+        *args,
+        (page - 1) * 10,
+    )
+    for row in rows:
+        row.pop("form")
+        snap = json.loads(row.pop("snapshot") or "{}")
+        row["template_name"] = snap.get("template", {}).get("name")
+    return {"rows": rows, "count": n, "page": page}
+
+
+@router.get("/related")
+def related(db=Depends(session)):
+    return db.all(
+        """SELECT a.id,a.application_no,a.kind,a.title,a.total,coalesce(sum(b.total),0) used
+    FROM application a LEFT JOIN reimbursement r ON r.related_application_id=a.id
+    LEFT JOIN application b ON b.id=r.application_id AND b.status IN ('已通过','审批中')
+    WHERE a.applicant_id=? AND a.status='已通过' AND a.kind IN ('采购','差旅') GROUP BY a.id ORDER BY a.id DESC""",
+        db.uid,
+    )
+
+
+@router.get("/stats")
+def stats(db=Depends(session)):
+    dep = db.me["department_id"]
+    team = []
+    if "部门负责人" in db.me["roles"]:
+        team = db.all(
+            """SELECT kind,status,count(*) n,sum(CASE WHEN status='已通过' THEN total ELSE 0 END) amount
+          FROM application WHERE department_id=? AND submitted_at IS NOT NULL GROUP BY kind,status""",
+            dep,
+        )
+    mine = db.all(
+        "SELECT status,count(*) n FROM application WHERE applicant_id=? GROUP BY status",
+        db.uid,
+    )
+    pending = db.sql(
+        "SELECT count(*) FROM approval_task WHERE approver_id=? AND status='待审批'",
+        db.uid,
+    ).scalar()
+    return dict(mine=mine, pending=pending, team=team)
