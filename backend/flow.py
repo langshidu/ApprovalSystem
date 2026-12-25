@@ -477,3 +477,43 @@ def stats(db=Depends(session)):
         db.uid,
     ).scalar()
     return dict(mine=mine, pending=pending, team=team)
+
+
+@router.get("/notifications")
+def notices(page: int = 1, db=Depends(session)):
+    return dict(
+        unread=db.sql(
+            "SELECT count(*) FROM notification WHERE user_id=? AND read_at IS NULL",
+            db.uid,
+        ).scalar(),
+        count=db.sql(
+            "SELECT count(*) FROM notification WHERE user_id=?", db.uid
+        ).scalar(),
+        rows=db.all(
+            "SELECT * FROM notification WHERE user_id=? ORDER BY id DESC LIMIT 10 OFFSET ?",
+            db.uid,
+            (page - 1) * 10,
+        ),
+    )
+
+
+@router.post("/notifications/{nid}/read")
+def mark(nid: int, db=Depends(session)):
+    if nid == 0:
+        db.sql(
+            "UPDATE notification SET read_at=? WHERE user_id=? AND read_at IS NULL",
+            now(),
+            db.uid,
+        )
+    else:
+        check(
+            db.sql(
+                "UPDATE notification SET read_at=coalesce(read_at,?) WHERE user_id=? AND id=?",
+                now(),
+                db.uid,
+                nid,
+            ).rowcount,
+            "通知不存在",
+            404,
+        )
+    return {}
