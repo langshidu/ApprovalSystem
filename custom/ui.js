@@ -203,3 +203,15 @@ export const CustomForm = {
   </template>
   <p v-else class="warn">原模板已停用，请从发起申请中选择启用版本。</p>`
 }
+
+// 查看旧申请时，显示提交当天用的模板
+export const CustomDetail = {
+  props: ['a'], // 当前申请单由 index.html 中的父组件传入
+  template: `
+  <h3>{{ a.snapshot.template.name }} · v{{ a.snapshot.template.version }}</h3>
+  <p v-for="field in a.snapshot.template.fields" :key="field.key">
+    <strong>{{ field.label }}：</strong>
+    <file-links v-if="field.type === '附件'" :ids="a.form.values[field.key]?.files" :a="a"/>
+    <span v-else>{{ a.form.values[field.key] || '—' }}</span>
+  </p>`
+}
