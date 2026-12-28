@@ -177,3 +177,29 @@ export const TemplateEditor = {
     </div>
   </form>`
 }
+// 员工发起申请时使用的表单
+export const CustomForm = {
+  // definition 存模板配置，form.values 按字段标识保存员工填写的内容
+  // 例如字段标识是 purpose，填写的用章事由就保存在 form.values.purpose
+  props: ['form', 'definition', 'files'],
+  template: `
+  <template v-if="definition">
+    <p>{{ definition.description }} · v{{ definition.version }}</p>
+    <div v-for="field in definition.fields" :key="field.key">
+      <file-box v-if="field.type === '附件'" :label="field.label + (field.required ? ' *' : '')"
+                :item="form.values[field.key]" :files="files"/>
+      <label v-else>{{ field.label }}{{ field.required ? ' *' : '' }}
+        <textarea v-if="field.type === '多行'" v-model="form.values[field.key]"
+                  :required="field.required" :maxlength="field.limit"></textarea>
+        <select v-else-if="field.type === '单选'" v-model="form.values[field.key]" :required="field.required">
+          <option value="">请选择</option>
+          <option v-for="option in field.options">{{ option }}</option>
+        </select>
+        <input v-else v-model="form.values[field.key]" :type="field.type === '日期' ? 'date' : 'text'"
+               :inputmode="field.type === '金额' ? 'decimal' : 'text'" :required="field.required" :maxlength="field.limit">
+      </label>
+    </div>
+    <p>审批路径：{{ definition.nodes.map(node => node.name).join(' → ') }}</p>
+  </template>
+  <p v-else class="warn">原模板已停用，请从发起申请中选择启用版本。</p>`
+}
