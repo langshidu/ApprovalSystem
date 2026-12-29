@@ -1,0 +1,112 @@
+*{box-sizing:border-box;letter-spacing:0}
+:root{--el-color-primary:#235d94;--el-color-primary-light-3:#4076a7;--el-border-radius-base:3px;--el-font-family:Arial,"Microsoft YaHei",sans-serif}
+[v-cloak]{display:none}
+body{margin:0;color:#242a32;background:white;font:15px/1.65 var(--el-font-family)}
+.wrap{width:min(1100px,94%);margin:auto}
+header{border-bottom:2px solid #285984}
+header .wrap,.heading,.notice,.choice,.actions,.filters,nav .wrap,.steps,.log,.inline{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+header .wrap{min-height:70px}
+header strong{font-size:22px;display:flex;gap:8px;align-items:center;margin-right:auto}
+header .el-icon{color:#235d94;font-size:26px}
+nav{border-bottom:1px solid #d6dce3;background:#f5f7fa}
+nav .wrap{gap:0}
+button{font:inherit;cursor:pointer;color:inherit;background:none;border:none;padding:0}
+nav button{padding:11px 15px;border-bottom:3px solid transparent}
+nav button.active,nav button:hover{color:#144d82;border-color:#235d94;background:#eaf0f6}
+nav b{margin-left:6px;color:#ad301d}
+main{padding:24px 0 50px;min-height:360px;overflow-wrap:anywhere}
+.auth,.profile{max-width:370px;margin:46px auto 0;width:90%}
+.profile{margin:25px 0}
+.auth h2{border-bottom:1px solid #ccc;padding-bottom:12px}
+.auth .link{margin-left:20px}
+.auth .el-button{width:120px}
+h2{font-size:21px;margin:0 0 18px}
+.heading{justify-content:space-between;margin-bottom:18px}
+.heading h2{margin:0}
+h3{font-size:17px;margin:24px 0 14px;padding-bottom:7px;border-bottom:1px solid #b8c5cf}
+h4{font-size:15px;margin:10px 0}
+p{white-space:pre-wrap}
+.link,a{color:#15578f;text-decoration:none;text-align:left;overflow-wrap:anywhere}
+a:hover,.link:hover{text-decoration:underline}
+small{font-size:13px;color:#63717e;font-weight:400}
+label{display:block;min-width:0;margin:0 0 14px;color:#343f4a}
+input:not([type=checkbox]):not([type=radio]),select,textarea{display:block;background:white;font:inherit;width:100%;min-width:0;max-width:100%;min-height:37px;padding:5px 9px;border:1px solid #b7c2ce;border-radius:3px;color:#202b36}
+label>input,label>select,label>textarea{margin-top:5px}
+textarea{resize:vertical;min-height:78px}
+input:focus,select:focus,textarea:focus{outline:2px solid #75a3c8;outline-offset:0}
+input[type=checkbox],input[type=radio]{accent-color:#235d94;width:16px;height:16px;vertical-align:middle}
+.el-button{min-height:36px;padding:7px 16px}
+.el-button+.el-button{margin-left:0}
+.el-button--primary{background:#235d94;border-color:#235d94;color:white}
+.el-button--primary:hover{background:#174572;color:white}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:11px 10px;border:1px solid #d9dee4;overflow-wrap:anywhere;vertical-align:middle}
+th{background:#f2f5f8;font-weight:600;white-space:nowrap}
+td small,.choice small{display:block}
+td:first-child{max-width:310px}
+.listing tr:hover,.choice:hover{background:#f5f9fc;cursor:pointer}
+.filters{margin:10px 0 18px;display:grid;grid-template-columns:1fr 1fr 1.35fr 1.35fr 1.8fr auto auto}
+.empty{text-align:center;padding:28px;color:#74808c}
+.totals{display:grid;grid-template-columns:repeat(6,1fr);background:#f6f8fa;padding:17px 0;border-block:1px solid #dae1e9}
+.totals button{border-right:1px solid #d5dde5;color:#374957}
+.totals button:last-child{border:0}
+.totals strong{font-size:24px;display:block;color:#1b4975}
+.totals button:hover strong{text-decoration:underline}
+.bar,.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px}
+.bar{grid-template-columns:145px 1fr 175px;align-items:center;gap:12px;margin:9px 0}
+.bar span:last-child{text-align:right}
+.grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grid.full{grid-template-columns:1fr}
+.notice,.choice,.log{justify-content:space-between;padding:14px 4px;border-bottom:1px solid #d9dee4}
+.log{justify-content:flex-start;gap:18px}
+.actions{position:sticky;bottom:0;background:white;border-top:1px solid #cbd6e0;padding:14px 0;margin-top:20px;z-index:5}
+.actions input{flex:1}
+.el-pagination{justify-content:flex-end;margin:15px 0}
+.meta,.sum{background:#f3f6f9;padding:12px;margin:12px 0;font-weight:500}
+.steps>div{padding:6px 14px;border-left:3px solid #b4bec6;background:#f6f7f9}
+.steps .current{border-color:#276599;color:#154e80;background:#eaf2fa}
+.已通过{color:#126342}.已驳回,[role=alert],.warn{color:#a2321c}.审批中{color:#925313}.已撤回{color:#667483}
+.warn,[role=alert]{background:#fff4e7;padding:8px 12px}
+fieldset{border:1px solid #c7d0d9;min-width:0;margin:14px 0;padding:12px 16px}
+legend{padding:0 6px;font-weight:bold}
+.sub{border-top:1px dashed #c2cbd4;margin-top:12px;padding-top:12px}
+.inline{margin:10px 0}.inline label{margin:0}
+.file{margin:7px 0 12px}
+.file input{font-size:14px!important}
+.file button{margin-left:12px;color:#a2321c}
+.el-message,.el-message-box,.el-notification{max-width:94vw;min-width:0}
+.el-select__wrapper{min-height:37px}
+.el-dialog{width:min(94%,600px)}
+.el-dialog__body{max-height:68vh;overflow:auto}
+@media(max-width:800px){
+  header strong{font-size:18px}
+  header .wrap{min-height:58px;gap:6px}
+  header .link{font-size:13px}
+  nav button{font-size:14px;padding:9px 8px}
+  main{padding-top:16px}
+  .filters,.grid.three{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .totals{grid-template-columns:repeat(3,1fr);row-gap:14px}
+  .totals button:nth-child(3){border:0}
+  .bar{grid-template-columns:110px 1fr 125px;font-size:13px;gap:5px}
+  table,tbody,tr,td{display:block}
+  thead{display:none}
+  tr{padding:10px 0;border-top:1px solid #bbc8d3}
+  td,td:first-child{border:0;padding:4px 6px;max-width:none}
+  .listing td:not(:first-child){display:inline-block}
+  .listing td:first-child .link{font-weight:bold;font-size:16px}
+  .listing td:last-child{display:block;color:#667483}
+  .actions input{flex-basis:100%}
+  .el-button{min-height:40px;padding:8px 12px}
+  .choice span{flex:1;min-width:0}
+  .steps>div{width:100%}
+  fieldset{padding:10px}
+  .grid{column-gap:10px}
+  .log{gap:6px}
+}
+@media(max-width:540px){
+  .grid,.grid.three{grid-template-columns:minmax(0,1fr)}
+  .filters input[placeholder]{grid-column:1/-1}
+  .auth{margin-top:22px}
+  .bar{grid-template-columns:1fr auto}.bar .el-progress{grid-row:2;grid-column:1/-1}
+  .el-tabs__item{padding:0 9px}
+}
