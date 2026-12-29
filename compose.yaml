@@ -1,0 +1,17 @@
+services:
+  approval:
+    build: .
+    image: bs-approval:1.0
+    ports:
+      - "127.0.0.1:${APP_PORT:-18730}:8000"
+    environment:
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-Study2026!}
+    volumes:
+      - approval_data:/data
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/api/departments')"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+volumes:
+  approval_data:
