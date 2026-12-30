@@ -132,3 +132,118 @@ def bind_files(db, aid, form):
         total += row["size"]
         db.sql("INSERT INTO application_file VALUES(?,?)", aid, fid)
     check(total <= 40 * 1024 * 1024, "附件合计上限 40 MB")
+
+
+def saved_form(kind, p):
+    form = p["form"]
+    fields = {
+        "采购": "purpose arrival budget project items note files",
+        "差旅": "purpose origin destination start end transport companions fare hotel other note files",
+        "报销": "purpose related independent items over note files",
+        "自定义": "template_id values",
+    }
+    check(
+        isinstance(form, dict)
+        and set(form) <= set(fields[kind].split())
+        and len(dump(form)) < 100000,
+        "表单字段错误或内容过长",
+    )
+    return form
+
+
+@router.post("/applications")
+def create(p: dict, db=Depends(session)):
+    check("员工" in db.me["roles"], "需要员工权限", 403)
+    check(
+        set(p) <= {"title", "kind", "form", "source_id", "request_id"}
+        and p.get("kind") in KINDS,
+        "申请信息无效",
+    )
+
+    def save():
+        source = p.get("source_id")
+        if source:
+            origin = read(db, source, True)
+            check(
+                origin["status"] in ("已撤回", "已驳回")
+                and origin["kind"] == p["kind"],
+                "来源单据错误",
+            )
+        form = saved_form(p["kind"], p)
+        no = (
+            "SP"
+            + datetime.now(timezone.utc).strftime("%y%m%d")
+            + secrets.token_hex(4).upper()
+        )
+        aid = db.sql(
+            """INSERT INTO application(application_no,applicant_id,department_id,title,kind,status,form,source_id,total,created_at)
+               VALUES(?,?,?,?,?,'草稿',?,?,0,?)""",
+            no,
+            db.uid,
+            db.me["department_id"],
+            text(p.get("title", ""), "标题", 80, False),
+            p["kind"],
+            dump(form),
+            source,
+            now(),
+        ).lastrowid
+        bind_files(db, aid, form)
+        return {"id": aid, "version": 1}
+
+    return once(db, "create", p, save)
+
+
+def checked(db, aid, p, status, owner=True):
+    a = read(db, aid, owner)
+    check(
+        a["status"] == status and a["version"] == p.get("version"),
+        "状态已变化，请刷新后重试",
+        409,
+    )
+    return a
+
+
+@router.put("/applications/{aid}")
+def update(aid: int, p: dict, db=Depends(session)):
+    a = checked(db, aid, p, "草稿")
+    check(set(p) <= {"title", "version", "form"}, "仅可编辑草稿内容")
+    f = saved_form(a["kind"], p)
+    bind_files(db, aid, f)
+    db.sql(
+        "UPDATE application SET title=?,form=?,version=version+1 WHERE id=?",
+        text(p["title"], "标题", 80, False),
+        dump(f),
+        aid,
+    )
+    return {"id": aid, "version": a["version"] + 1}
+
+
+@router.delete("/applications/{aid}")
+def delete(aid: int, version: int, db=Depends(session)):
+    a = checked(db, aid, {"version": version}, "草稿")
+    db.sql("DELETE FROM application WHERE id=?", aid)
+    for fid in files_of(a["form"]):
+        remove_file(fid, db)
+    return {}
+
+
+@router.get("/applications/{aid}")
+def details(aid: int, db=Depends(session)):
+    a = read(db, aid)
+    a["tasks"] = db.all(
+        "SELECT * FROM approval_task WHERE instance_id=? ORDER BY seq", aid
+    )
+    a["logs"] = db.all(
+        "SELECT l.*,u.name FROM audit_log l JOIN user u ON u.id=l.actor_id WHERE application_id=? ORDER BY l.id",
+        aid,
+    )
+    a["attachments"] = db.all(
+        """SELECT f.id,f.original_name,f.mime,f.size,f.created_at,u.name owner FROM attachment f
+          JOIN application_file af ON af.attachment_id=f.id JOIN user u ON u.id=f.owner_id WHERE af.application_id=?""",
+        aid,
+    )
+    if a["source_id"]:
+        a["source_no"] = db.sql(
+            "SELECT application_no FROM application WHERE id=?", a["source_id"]
+        ).scalar()
+    return a
