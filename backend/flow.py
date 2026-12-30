@@ -305,3 +305,92 @@ def submit(aid: int, p: dict, db=Depends(session)):
         return {"id": aid, "version": a["version"]}
 
     return once(db, "submit/" + str(aid), p, apply)
+
+
+def advance(db, a, task, action, opinion):
+    stamp = now()
+    a["version"] += 1
+    aid = a["id"]
+    if action == "撤回":
+        state = "已撤回"
+        notify(db, a, task["approver_id"], "申请已撤回")
+        db.sql("UPDATE approval_task SET handled_at=? WHERE id=?", stamp, task["id"])
+    else:
+        state = "已驳回" if action == "驳回" else "已通过"
+        db.sql(
+            "UPDATE approval_task SET status=?,opinion=?,handled_at=? WHERE id=?",
+            "已" + action,
+            opinion,
+            stamp,
+            task["id"],
+        )
+        nxt = db.one(
+            "SELECT * FROM approval_task WHERE instance_id=? AND seq=?",
+            aid,
+            task["seq"] + 1,
+        )
+        if action == "同意" and nxt:
+            state = "审批中"
+            db.sql("UPDATE approval_task SET status='待审批' WHERE id=?", nxt["id"])
+            notify(db, a, nxt["approver_id"], "新待办")
+    if state != "审批中":
+        db.sql("UPDATE approval_instance SET ended_at=? WHERE id=?", stamp, aid)
+        db.sql(
+            "UPDATE approval_task SET status='已取消' WHERE instance_id=? AND status IN ('等待','待审批')",
+            aid,
+        )
+    if state in ("已驳回", "已撤回"):
+        # 申请结束后，原票据可以重新用于报销。
+        db.sql(
+            "UPDATE receipt SET active=0 WHERE item_id IN (SELECT id FROM reimbursement_item WHERE application_id=?)",
+            aid,
+        )
+        db.sql(
+            "UPDATE reimbursement_item SET invoice_active=0 WHERE application_id=?", aid
+        )
+    db.sql(
+        "UPDATE application SET version=?,status=? WHERE id=?", a["version"], state, aid
+    )
+    db.log(action, opinion, a, task["name"], state)
+    notify(
+        db,
+        a,
+        a["applicant_id"],
+        task["name"] + "已通过" if state == "审批中" else state,
+    )
+    return {"id": aid, "status": state}
+
+
+@router.post("/applications/{aid}/withdraw")
+def withdraw(aid: int, p: dict, db=Depends(session)):
+    def apply():
+        a = checked(db, aid, p, "审批中")
+        task = db.one(
+            "SELECT * FROM approval_task WHERE instance_id=? AND status='待审批'", aid
+        )
+        return advance(db, a, task, "撤回", "申请人撤回")
+
+    return once(db, "withdraw/" + str(aid), p, apply)
+
+
+@router.post("/tasks/{tid}/decision")
+def decide(tid: int, p: dict, db=Depends(session)):
+    def apply():
+        t = db.one(
+            "SELECT * FROM approval_task WHERE id=? AND approver_id=?", tid, db.uid
+        )
+        check(t, "非本人审批任务", 403)
+        check(t["status"] == "待审批", "状态已变化，请刷新", 409)
+        a = checked(db, t["instance_id"], p, "审批中", False)
+        check(a["applicant_id"] != db.uid, "禁止自审", 403)
+        action = p["action"]
+        check(action in ("同意", "驳回"), "操作无效")
+        opinion = text(
+            p.get("opinion", ""),
+            "驳回理由" if action == "驳回" else "审批意见",
+            500,
+            action == "驳回",
+        )
+        return advance(db, a, t, action, opinion or "同意")
+
+    return once(db, "decision/" + str(tid), p, apply)
