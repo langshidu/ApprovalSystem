@@ -5,3 +5,7 @@ CREATE TABLE IF NOT EXISTS workflow_template(
  UNIQUE(template_key,version));
 -- 每个模板同时只能启用一个版本。
 CREATE UNIQUE INDEX IF NOT EXISTS current_definition ON workflow_template(template_key) WHERE status='启用';
+-- 按 seq 的顺序显示表单字段。
+CREATE TABLE IF NOT EXISTS workflow_field(
+ template_id INTEGER REFERENCES workflow_template, seq INTEGER, field_key TEXT, config TEXT,
+ PRIMARY KEY(template_id,seq), UNIQUE(template_id,field_key));
