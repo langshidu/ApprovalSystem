@@ -384,3 +384,111 @@ def test_T12_T13_template_version():
     assert info(i)["status"] == "已通过"
     ok(admin.post(f"{root}/{n}/disable", json={}))
     assert ok(staff.get(root)) == []
+
+
+def test_T14_file_validation():
+    for filename, raw in [
+        ("fake.pdf", b"bad"),
+        ("../a.pdf", b"%PDF-1.4"),
+        ("big.pdf", b"%PDF-" + b"x" * 10485760),
+    ]:
+        assert (
+            staff.post(
+                "/api/attachments", files={"file": (filename, raw, "application/pdf")}
+            ).status_code
+            == 422
+        )
+
+
+def test_T15_restart_and_paging():
+    first = ok(staff.get("/api/applications"))
+    engine.dispose()
+    initialize()
+    assert ok(staff.get("/api/applications")) == first
+    assert ok(staff.get("/api/applications?kind=差旅&state=已撤回"))["count"] >= 1
+
+
+def test_rule_snapshot_and_authorization():
+    config = ok(admin.get("/api/admin"))["config"]
+    i = new("采购", purchase())
+    ok(submit(i))
+    new_rule = {**config, "threshold": "3000.00", "chief": 10}
+    assert staff.post("/api/admin/config", json=new_rule).status_code == 403
+    ok(admin.post("/api/admin/config", json=new_rule))
+    try:
+        j = new("采购", purchase())
+        ok(submit(j))
+        assert len(info(i)["tasks"]) == 2
+        assert info(i)["snapshot"]["rules"] == config
+        assert info(j)["tasks"][-1]["approver_id"] == 10
+        assert ok(admin.get("/api/admin"))["logs"][0]["action"] == "系统配置"
+    finally:
+        ok(admin.post("/api/admin/config", json=config))
+
+
+def test_expense_exceptions_and_same_form_duplicates():
+    b = bill()
+    item = b["items"][0]
+    item.update(exception=True, files=[], reason="")
+    assert submit(new("报销", b)).status_code == 422
+    item.update(category="住宿", reason="仅提供电子支付记录")
+    assert submit(new("报销", b)).status_code == 422
+    item.update(category="其他")
+    ok(submit(new("报销", b)))
+    b = bill("same-invoice")
+    b["items"] += bill("Same Invoice")["items"]
+    assert submit(new("报销", b)).status_code == 409
+
+
+def test_retry_does_not_duplicate_notifications():
+    i = new("差旅", travel())
+    ok(submit(i))
+    tid = info(i)["tasks"][0]["id"]
+    p = dict(version=2, request_id=uid(), action="同意")
+    path = f"/api/tasks/{tid}/decision"
+    result = ok(lead.post(path, json=p))
+    assert ok(lead.post(path, json=p)) == result
+    assert lead.post(path, json={**p, "action": "驳回"}).status_code == 409
+    assert len(info(i)["logs"]) == 2
+    for client in (chief, staff):
+        rows = ok(client.get("/api/notifications"))["rows"]
+        assert sum(n["application_id"] == i for n in rows) == 1
+
+
+def test_T16_paging_benchmark():
+    with engine.begin() as c:
+        db = Store(c)
+        p = db.sql("SELECT password_hash FROM user WHERE id=1").scalar_one()
+        for i in range(100 - db.sql("SELECT count(*) FROM user").scalar()):
+            db.sql(
+                "INSERT INTO user(username,name,email,password_hash,department_id,enabled) VALUES(?,?,?,?,1,1)",
+                f"user{i}",
+                "测试",
+                f"u{i}@example.test",
+                p,
+            )
+        count = db.sql("SELECT count(*) FROM application").scalar()
+        for i in range(1000 - count):
+            db.sql(
+                """INSERT INTO application(application_no,applicant_id,department_id,title,kind,status,form,created_at)
+            VALUES(?,?,1,'分页测试','差旅','草稿','{}',?)""",
+                f"PERF{i}",
+                1 if i % 3 == 0 else i % 100 + 1,
+                now(),
+            )
+        assert db.sql("SELECT count(*) FROM user").scalar() == 100
+        assert db.sql("SELECT count(*) FROM application").scalar() == 1000
+    elapsed = []
+    for i in range(100):
+        start = time.perf_counter()
+        data = ok(staff.get(f"/api/applications?page={i%20+1}&kind=差旅"))
+        assert len(data["rows"]) == 10
+        elapsed.append(round((time.perf_counter() - start) * 1000, 3))
+    print("100 users, 1000 applications, ms", elapsed)
+    print(
+        "Median, P95, max",
+        statistics.median(elapsed),
+        sorted(elapsed)[94],
+        max(elapsed),
+    )
+    assert sorted(elapsed)[94] < 2000
