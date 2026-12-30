@@ -185,3 +185,66 @@ def initialize():
             )
             initialize_templates(db)
         c.commit()
+
+
+def transaction(request: Request):
+    with engine.connect() as c:
+        c.exec_driver_sql("BEGIN" if request.method == "GET" else "BEGIN IMMEDIATE")
+        db = Store(c)
+        db.ip = request.client.host if request.client else ""
+        try:
+            yield db
+            c.commit()
+        except IntegrityError:
+            c.rollback()
+            raise HTTPException(409, "数据重复或仍被引用，请刷新后核对")
+
+
+def session(request: Request, db=Depends(transaction)):
+    token = digest(request.cookies.get("sid", ""))
+    auth = db.one(
+        "SELECT * FROM auth_session WHERE token_hash=? AND expires_at>?",
+        token,
+        int(time.time()),
+    )
+    check(auth, "请重新登录", 401)
+    db.uid = auth["user_id"]
+    db.me = db.person(db.uid)
+    check(db.me["enabled"] and db.me["dept_enabled"], "账号或部门已停用", 403)
+    db.csrf = auth["csrf"]
+    db.token = token
+    if request.method != "GET":
+        check(
+            secrets.compare_digest(
+                request.headers.get("x-csrf", "").encode(), db.csrf.encode()
+            ),
+            "会话已更新，请刷新",
+            403,
+        )
+    return db
+
+
+def once(db, action, payload, apply):
+    # 同一个请求重复到达时，返回第一次的结果。
+    db.key = payload.get("request_id")
+    check(
+        isinstance(db.key, str) and re.fullmatch(r"[\w-]{8,80}", db.key), "缺少操作标识"
+    )
+    fingerprint = digest(action + dump(payload))
+    old = db.one(
+        "SELECT * FROM operation_request WHERE user_id=? AND request_id=?",
+        db.uid,
+        db.key,
+    )
+    if old:
+        check(old["payload_hash"] == fingerprint, "操作标识冲突", 409)
+        return json.loads(old["result"])
+    result = apply()
+    db.sql(
+        "INSERT INTO operation_request VALUES(?,?,?,?)",
+        db.uid,
+        db.key,
+        fingerprint,
+        dump(result),
+    )
+    return result
