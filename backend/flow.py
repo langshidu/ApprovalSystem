@@ -247,3 +247,61 @@ def details(aid: int, db=Depends(session)):
             "SELECT application_no FROM application WHERE id=?", a["source_id"]
         ).scalar()
     return a
+
+
+def notify(db, a, uid, content):
+    db.sql(
+        "INSERT INTO notification VALUES(NULL,?,?,?,?,NULL,?)",
+        uid,
+        a["id"],
+        a["title"] + " · " + content,
+        a["version"],
+        now(),
+    )
+
+
+@router.post("/applications/{aid}/submit")
+def submit(aid: int, p: dict, db=Depends(session)):
+    def apply():
+        a = checked(db, aid, p, "草稿")
+        check("员工" in db.me["roles"], "需要员工权限", 403)
+        total, snapshot, path = validate(db, a)
+        check(path and all(uid != db.uid for _, uid, _ in path), "审批人与申请人冲突")
+        # 记下提交时的部门和审批人，后续人员变动不影响这张申请。
+        snapshot.update(
+            applicant=db.me["name"], department=db.me["department"], path=path
+        )
+        stamp = now()
+        a["version"] += 1
+        db.sql(
+            """UPDATE application SET status='审批中',version=?,snapshot=?,submitted_at=?,total=?,department_id=?
+               WHERE id=?""",
+            a["version"],
+            dump(snapshot),
+            stamp,
+            total,
+            db.me["department_id"],
+            aid,
+        )
+        db.sql(
+            "INSERT INTO approval_instance VALUES(?,?,?,?,NULL)",
+            aid,
+            aid,
+            dump(snapshot),
+            stamp,
+        )
+        for i, (label, user, name) in enumerate(path, 1):
+            db.sql(
+                "INSERT INTO approval_task VALUES(NULL,?,?,?,?,?,?,NULL,NULL)",
+                aid,
+                i,
+                label,
+                user,
+                name,
+                "待审批" if i == 1 else "等待",
+            )
+        db.log("提交申请", "", a, "申请", "审批中")
+        notify(db, a, path[0][1], "新待办")
+        return {"id": aid, "version": a["version"]}
+
+    return once(db, "submit/" + str(aid), p, apply)
