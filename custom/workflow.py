@@ -190,3 +190,27 @@ def save(p: dict, db=Depends(session)):
     tid = create(db, p)
     db.log("保存模板版本", f"{tid} · {p['name']}")
     return {"id": tid}
+
+
+@router.post("/{tid}/{action}")
+def change(tid: int, action: str, db=Depends(session)):
+    db.admin()
+    t = definition(db, tid)
+    check(action in ("publish", "disable"), "无效操作")
+    if action == "publish":
+        # 新版本通过检查后，再停用旧版本。
+        validate_definition(db, t)
+        db.sql(
+            "UPDATE workflow_template SET status='停用' WHERE template_key=? AND status='启用'",
+            t["template_key"],
+        )
+    db.sql(
+        "UPDATE workflow_template SET status=? WHERE id=?",
+        "启用" if action == "publish" else "停用",
+        tid,
+    )
+    db.log(
+        "启用模板" if action == "publish" else "停用模板",
+        f"{tid} · {t['name']} v{t['version']}",
+    )
+    return {}
