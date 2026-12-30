@@ -103,3 +103,40 @@ def validate_definition(db, t):
                     u and u["enabled"] and "部门负责人" in u["roles"],
                     d["name"] + "缺少负责人",
                 )
+
+
+def create(db, p):
+    validate_definition(db, p)
+    # 编辑时另存一个版本，旧申请仍用原来的版本。
+    base = definition(db, p["id"]) if p.get("id") else None
+    key = base["template_key"] if base else secrets.token_hex(10)
+    version = db.sql(
+        "SELECT coalesce(max(version),0)+1 FROM workflow_template WHERE template_key=?",
+        key,
+    ).scalar()
+    tid = db.sql(
+        "INSERT INTO workflow_template VALUES(NULL,?,?,?,?,?,'草稿')",
+        key,
+        version,
+        p["name"],
+        p["description"],
+        p.get("department_id") or None,
+    ).lastrowid
+    for i, field in enumerate(p["fields"], 1):
+        db.sql(
+            "INSERT INTO workflow_field VALUES(?,?,?,?)",
+            tid,
+            i,
+            field["key"],
+            dump(field),
+        )
+    for i, node in enumerate(p["nodes"], 1):
+        db.sql(
+            "INSERT INTO workflow_node VALUES(?,?,?,?,?)",
+            tid,
+            i,
+            node["name"],
+            node["rule"],
+            node.get("target") if node["rule"] == "指定用户" else None,
+        )
+    return tid
