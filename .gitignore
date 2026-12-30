@@ -1,0 +1,17 @@
+.venv/
+wheels/
+.ruff_cache/
+.pytest_cache/
+.work/
+node_modules/
+__pycache__/
+data/
+web/vendor/
+.env
+*.log
+*.bundle
+*.mp4
+*.pdf
+*.docx
+docs/screens/
+git-log.txt
