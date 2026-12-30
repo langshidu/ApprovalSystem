@@ -280,3 +280,72 @@ def test_T07_invoice_collision_and_release():
     x, y = [new("报销", bill("RACE")) for _ in range(2)]
     with ThreadPoolExecutor(2) as pool:
         assert sorted(r.status_code for r in pool.map(submit, [x, y])) == [200, 409]
+
+
+def test_T08_privacy_and_attachments():
+    fid = upload()
+    i = new("差旅", {**travel(), "files": [fid]})
+    ok(submit(i))
+    a = info(i)
+    assert (
+        call(
+            staff, f"tasks/{a['tasks'][0]['id']}/decision", 2, action="同意"
+        ).status_code
+        == 403
+    )
+    for c in (market, finance, admin, chief):
+        assert c.get(f"/api/applications/{i}").status_code == 404
+        for method in ("preview", "download"):
+            assert c.get(f"/api/attachments/{fid}/{method}").status_code == 404
+    assert lead.get(f"/api/attachments/{fid}/download").status_code == 200
+    assert (
+        staff.post(
+            "/api/applications",
+            json={"kind": "差旅", "form": travel(), "applicant_id": 7},
+        ).status_code
+        == 422
+    )
+    msgs = ok(lead.get("/api/notifications"))
+    assert msgs["unread"] > 0
+    path = f"/api/notifications/{msgs['rows'][0]['id']}/read"
+    assert market.post(path, json={}).status_code == 404
+    ok(lead.post(path, json={}))
+
+
+def test_T09_reject_copy():
+    i = new("差旅", travel())
+    ok(submit(i))
+    assert decision(i, lead, "驳回").status_code == 422
+    ok(decision(i, lead, "驳回", "补充日期"))
+    j = new("差旅", travel(), source=i)
+    assert info(j)["source_no"] == info(i)["application_no"]
+    ok(staff.delete(f"/api/applications/{j}?version=1"))
+
+
+def test_T10_withdraw_after_first_step():
+    i = new("差旅", travel())
+    ok(submit(i))
+    ok(decision(i, lead))
+    ok(call(staff, f"applications/{i}/withdraw", 3))
+    assert info(i)["status"] == "已撤回" and info(i)["tasks"][1]["status"] == "已取消"
+
+
+def test_T11_race_and_retry():
+    i = new("差旅", travel())
+    d = dict(version=1, request_id=uid())
+    for _ in range(2):
+        ok(staff.post(f"/api/applications/{i}/submit", json=d))
+    t = info(i)["tasks"][0]["id"]
+
+    def act(withdraw):
+        if withdraw:
+            return call(staff, f"applications/{i}/withdraw", 2)
+        return call(lead, f"tasks/{t}/decision", 2, action="同意")
+
+    with ThreadPoolExecutor(3) as pool:
+        assert sorted(r.status_code for r in pool.map(act, [True, False, False])) == [
+            200,
+            409,
+            409,
+        ]
+    assert len(info(i)["logs"]) == 2
