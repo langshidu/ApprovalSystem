@@ -32,3 +32,23 @@ CREATE TABLE IF NOT EXISTS attachment(
 CREATE TABLE IF NOT EXISTS application_file(
  application_id INTEGER REFERENCES application ON DELETE CASCADE, attachment_id INTEGER REFERENCES attachment,
  PRIMARY KEY(application_id,attachment_id));
+CREATE TABLE IF NOT EXISTS purchase_item(
+ id INTEGER PRIMARY KEY, application_id INTEGER REFERENCES application, name TEXT, spec TEXT, quantity INTEGER CHECK(quantity>0),
+ unit TEXT, estimated_unit_fen INTEGER, selected_quote_id INTEGER REFERENCES purchase_quote, single_source_reason TEXT);
+CREATE TABLE IF NOT EXISTS purchase_quote(
+ id INTEGER PRIMARY KEY, item_id INTEGER REFERENCES purchase_item, supplier TEXT, unit_price_fen INTEGER,
+ url TEXT, quoted_at TEXT, evidence_attachment_id INTEGER REFERENCES attachment);
+CREATE TABLE IF NOT EXISTS travel_request(
+ application_id INTEGER PRIMARY KEY REFERENCES application, origin TEXT, destination TEXT, start_date TEXT, end_date TEXT,
+ days INTEGER CHECK(days>=1), budget_fen INTEGER, companions TEXT);
+CREATE TABLE IF NOT EXISTS reimbursement(
+ application_id INTEGER PRIMARY KEY REFERENCES application, related_application_id INTEGER REFERENCES application,
+ total_fen INTEGER, over_budget_reason TEXT);
+CREATE TABLE IF NOT EXISTS reimbursement_item(
+ id INTEGER PRIMARY KEY, application_id INTEGER REFERENCES reimbursement, category TEXT, expense_date TEXT,
+ amount_fen INTEGER CHECK(amount_fen>0), invoice_no TEXT, invoice_amount_fen INTEGER, invoice_active INTEGER, no_invoice_reason TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS used_invoice ON reimbursement_item(invoice_no) WHERE invoice_active=1 AND invoice_no<>'';
+CREATE TABLE IF NOT EXISTS receipt(
+ item_id INTEGER REFERENCES reimbursement_item, attachment_id INTEGER REFERENCES attachment,
+ sha256 TEXT NOT NULL, active INTEGER, PRIMARY KEY(item_id,attachment_id));
+CREATE UNIQUE INDEX IF NOT EXISTS used_receipt ON receipt(sha256) WHERE active=1;
