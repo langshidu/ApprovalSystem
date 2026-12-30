@@ -349,3 +349,38 @@ def test_T11_race_and_retry():
             409,
         ]
     assert len(info(i)["logs"]) == 2
+
+
+def test_T12_T13_template_version():
+    root = "/api/workflow-templates"
+    t = ok(staff.get(root))[0]
+    i = new(
+        "自定义",
+        dict(
+            template_id=t["id"],
+            values=dict(
+                document="介绍信",
+                purpose="会议",
+                date="2026-12-03",
+                seal="公章",
+                proof=dict(files=[upload()]),
+            ),
+        ),
+    )
+    ok(submit(i))
+    assert admin.post(root, json={**t, "nodes": t["nodes"][:1]}).status_code == 422
+    assert admin.post(root, json={**t, "fields": t["fields"] * 2}).status_code == 422
+    t["name"] = "用章申请新版"
+    # 新版调换了审批顺序，之前提交的申请仍应按原顺序审批。
+    t["nodes"].reverse()
+    n = ok(admin.post(root, json=t))["id"]
+    ok(admin.post(f"{root}/{n}/publish", json={}))
+    assert (
+        ok(staff.get(root))[0]["version"] == 2
+        and info(i)["snapshot"]["template"]["version"] == 1
+    )
+    ok(decision(i, lead))
+    ok(decision(i, office))
+    assert info(i)["status"] == "已通过"
+    ok(admin.post(f"{root}/{n}/disable", json={}))
+    assert ok(staff.get(root)) == []
