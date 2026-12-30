@@ -168,3 +168,17 @@ def initialize_templates(db):
         ),
     )
     db.sql("UPDATE workflow_template SET status='启用' WHERE id=?", tid)
+
+
+@router.get("")
+def listing(manage: bool = False, db=Depends(session)):
+    # 管理员能查看全部版本，员工只能选本部门可用的模板。
+    if manage:
+        db.admin()
+    ids = db.all(
+        """SELECT id FROM workflow_template WHERE ? OR (status='启用' AND
+          (department_id IS NULL OR department_id=?)) ORDER BY id DESC""",
+        manage,
+        db.me["department_id"],
+    )
+    return [definition(db, x["id"]) for x in ids]
