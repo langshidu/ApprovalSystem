@@ -118,3 +118,70 @@ class Store:
         return json.loads(
             self.sql("SELECT config FROM setting WHERE id=1").scalar_one()
         )
+
+
+def initialize():
+    from custom.workflow import initialize_templates
+
+    with engine.connect() as c:
+        for name in ["backend/schema.sql", "custom/schema.sql"]:
+            c.connection.driver_connection.executescript(
+                (ROOT / name).read_text(encoding="utf8")
+            )
+        c.exec_driver_sql("BEGIN IMMEDIATE")
+        db = Store(c)
+        if not db.one("SELECT id FROM user LIMIT 1"):
+            for dep in ["研发部", "市场部", "财务部", "行政部", "采购部"]:
+                db.sql("INSERT INTO department(name) VALUES(?)", dep)
+            for role in roles:
+                db.sql("INSERT INTO role VALUES(?)", role)
+            seed = [
+                ("staff", "李明", 1, [0], 2),
+                ("lead", "赵琳", 1, [0, 1], 7),
+                ("market", "孙悦", 2, [0], 4),
+                ("marketlead", "徐宁", 2, [0, 1], 7),
+                ("finance", "陈洁", 3, [0, 1, 3], 7),
+                ("buyer", "周远", 5, [0, 1, 2], 7),
+                ("chief", "沈峰", 4, [0, 5], 8),
+                ("office", "林青", 4, [0, 1, 4], 7),
+                ("admin", "系统管理员", 4, [6], 8),
+                ("deputy", "邵文", 4, [0, 5], 7),
+            ]
+            password = os.getenv("DEMO_PASSWORD", "Study2026!")
+            check(len(password) >= 8, "演示密码至少 8 位")
+            for i, (account, name, dept, rights, _) in enumerate(seed, 1):
+                db.sql(
+                    "INSERT INTO user VALUES(?,?,?,?,?,?,NULL,1)",
+                    i,
+                    account,
+                    account + "@example.test",
+                    name,
+                    hasher.hash(password),
+                    dept,
+                )
+                for r in rights:
+                    db.sql("INSERT INTO user_role VALUES(?,?)", i, roles[r])
+            for i, entry in enumerate(seed, 1):
+                db.sql(
+                    "UPDATE user SET supervisor_id=? WHERE id=?",
+                    entry[-1] if i != 7 else 10,
+                    i,
+                )
+            for i, manager in enumerate([2, 4, 5, 8, 6], 1):
+                db.sql("UPDATE department SET manager_id=? WHERE id=?", manager, i)
+            db.sql("UPDATE user SET supervisor_id=NULL WHERE id=10")
+            db.sql(
+                "INSERT INTO setting VALUES(1,?)",
+                dump(
+                    dict(
+                        threshold="5000.00",
+                        quotes=2,
+                        finance=5,
+                        buyer=6,
+                        chief=7,
+                        exceptions=["交通", "其他"],
+                    )
+                ),
+            )
+            initialize_templates(db)
+        c.commit()
