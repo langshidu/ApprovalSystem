@@ -52,3 +52,12 @@ CREATE TABLE IF NOT EXISTS receipt(
  item_id INTEGER REFERENCES reimbursement_item, attachment_id INTEGER REFERENCES attachment,
  sha256 TEXT NOT NULL, active INTEGER, PRIMARY KEY(item_id,attachment_id));
 CREATE UNIQUE INDEX IF NOT EXISTS used_receipt ON receipt(sha256) WHERE active=1;
+CREATE TABLE IF NOT EXISTS notification(
+ id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES user, application_id INTEGER REFERENCES application, content TEXT,
+ version INTEGER, read_at TEXT, created_at TEXT, UNIQUE(user_id,application_id,version,content));
+CREATE TABLE IF NOT EXISTS audit_log(
+ id INTEGER PRIMARY KEY, application_id INTEGER, version INTEGER, node TEXT, actor_id INTEGER REFERENCES user, action TEXT,
+ opinion TEXT, result TEXT, ip TEXT, request_id TEXT, created_at TEXT);
+CREATE INDEX IF NOT EXISTS history ON audit_log(application_id,id);
+CREATE TABLE IF NOT EXISTS operation_request(
+ user_id INTEGER REFERENCES user, request_id TEXT, payload_hash TEXT, result TEXT, PRIMARY KEY(user_id,request_id));
