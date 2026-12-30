@@ -214,3 +214,47 @@ def change(tid: int, action: str, db=Depends(session)):
         f"{tid} · {t['name']} v{t['version']}",
     )
     return {}
+
+
+def validate_custom(db, f):
+    # 草稿保存后，管理员可能改过模板，提交时要再查一次。
+    t = definition(db, f["template_id"])
+    check(
+        t["status"] == "启用" and t["department_id"] in (None, db.me["department_id"]),
+        "模板已更新、停用或超出适用部门，请重新选择",
+    )
+    values = f["values"]
+    check(set(values) <= {x["key"] for x in t["fields"]}, "存在未定义字段")
+    total = 0
+    for field in t["fields"]:
+        v = values.get(field["key"])
+        kind = field["type"]
+        if kind == "附件":
+            check(
+                v is None or (isinstance(v, dict) and set(v) == {"files"}),
+                "附件格式错误",
+            )
+            v = v and v["files"]
+        if v in (None, "", []):
+            check(not field["required"], "请填写" + field["label"])
+            continue
+        if kind == "单选":
+            check(v in field["options"], "选项无效")
+        if kind == "日期":
+            day(v)
+        if kind == "金额":
+            total += money(v)
+        if kind in ("单行", "多行"):
+            text(v, field["label"], field["limit"])
+            check(kind == "多行" or "\n" not in v, "请填写单行文本")
+    # 提交时确定每一步由谁审批。
+    path = []
+    for node in t["nodes"]:
+        is_manager = node["rule"] == "部门负责人"
+        uid = db.me["manager_id"] if is_manager else node["target"]
+        if not is_manager:
+            check(uid != db.uid, "指定审批人不能审批本人申请")
+        path.append(
+            (node["name"], *resolve(db, uid, "部门负责人" if is_manager else None))
+        )
+    return total, {"template": t}, path
