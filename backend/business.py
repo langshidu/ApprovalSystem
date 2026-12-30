@@ -159,3 +159,98 @@ def travel(db, aid, f):
         dump(companions),
     )
     return amount, dict(days=days, companions=companions)
+
+
+def expense(db, aid, f, cfg):
+    related = f.get("related") or None
+    info = {}
+    if related:
+        origin = db.one(
+            """SELECT id,title,application_no,kind,total,form FROM application WHERE id=? AND applicant_id=?
+                    AND status='已通过' AND kind IN ('采购','差旅')""",
+            related,
+            db.uid,
+        )
+        check(origin, "请选择本人已通过的采购或差旅")
+        import json
+
+        original = json.loads(origin.pop("form"))
+        origin.update(
+            {
+                k: original[k]
+                for k in ["origin", "destination", "start", "end", "purpose"]
+                if k in original
+            }
+        )
+        info["related"] = origin
+        info["used"] = db.sql(
+            """SELECT coalesce(sum(total_fen),0) FROM reimbursement r JOIN application a ON a.id=r.application_id
+                   WHERE related_application_id=? AND a.status IN ('审批中','已通过')""",
+            related,
+        ).scalar()
+    else:
+        text(f.get("independent"), "独立报销说明", 500)
+    items = f["items"]
+    check(1 <= len(items) <= 50, "请至少添加一项费用，最多 50 行")
+    total = sum(money(item["amount"], True) for item in items)
+    if related and info["used"] + total > info["related"]["total"]:
+        text(f.get("over"), "超预算原因", 500)
+        info["over"] = True
+    db.sql(
+        "INSERT INTO reimbursement VALUES(?,?,?,?)",
+        aid,
+        related,
+        total,
+        f.get("over", ""),
+    )
+    for item in items:
+        cat = item["category"]
+        check(cat in ["交通", "住宿", "餐饮", "办公", "其他"], "费用类型错误")
+        day(item["date"])
+        text(item["memo"], "费用用途", 500)
+        amount = money(item["amount"], True)
+        reason = number = ""
+        face = None
+        if item.get("exception"):
+            check(
+                cat in cfg["exceptions"] and not item.get("files"),
+                "当前类别不允许无票，或已上传票据",
+            )
+            reason = text(item.get("reason"), "无票原因", 500)
+        else:
+            check(item.get("files"), "每条费用须上传票据或明确选择无票")
+            number = re.sub(
+                r"[\s-]+", "", text(item.get("number", ""), "票号", 64, False)
+            ).upper()
+            face = money(item["face"], True)
+            check(amount <= face, "申报金额超过票面金额")
+            if number:
+                check(
+                    not db.one(
+                        "SELECT id FROM reimbursement_item WHERE invoice_no=? AND invoice_active",
+                        number,
+                    ),
+                    "票号已在本单或其他有效报销单使用",
+                    409,
+                )
+        rid = db.sql(
+            "INSERT INTO reimbursement_item VALUES(NULL,?,?,?,?,?,?,1,?)",
+            aid,
+            cat,
+            item["date"],
+            amount,
+            number,
+            face,
+            reason,
+        ).lastrowid
+        for fid in item.get("files", []):
+            sha = db.sql("SELECT sha256 FROM attachment WHERE id=?", fid).scalar_one()
+            check(
+                not db.one(
+                    "SELECT item_id FROM receipt WHERE active AND sha256=?", sha
+                ),
+                "票据文件重复，已在本单或其他有效报销单使用",
+                409,
+            )
+            db.sql("INSERT INTO receipt VALUES(?,?,?,1)", rid, fid, sha)
+    return total, info
