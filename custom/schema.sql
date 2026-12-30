@@ -9,3 +9,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS current_definition ON workflow_template(templa
 CREATE TABLE IF NOT EXISTS workflow_field(
  template_id INTEGER REFERENCES workflow_template, seq INTEGER, field_key TEXT, config TEXT,
  PRIMARY KEY(template_id,seq), UNIQUE(template_id,field_key));
+-- 每行对应一步审批。
+CREATE TABLE IF NOT EXISTS workflow_node(
+ template_id INTEGER REFERENCES workflow_template, seq INTEGER, name TEXT, rule TEXT, target INTEGER REFERENCES user,
+ PRIMARY KEY(template_id,seq));
