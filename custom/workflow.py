@@ -25,3 +25,81 @@ def definition(db, tid):
         tid,
     )
     return t
+
+
+def validate_definition(db, t):
+    text(t["name"], "模板名称", 50)
+    text(t["description"], "模板说明", 300)
+    if t.get("department_id"):
+        check(
+            db.one(
+                "SELECT id FROM department WHERE id=? AND enabled", t["department_id"]
+            ),
+            "适用部门无效",
+        )
+    check(1 <= len(t["fields"]) <= 30, "请设置 1 至 30 个字段")
+    # 同一张表单里，每个字段都要有自己的编号。
+    keys = set()
+    for field in t["fields"]:
+        key = field["key"]
+        check(
+            re.fullmatch("[A-Za-z][A-Za-z0-9_]{0,31}", key)
+            and key not in keys
+            and key not in ("files", "constructor", "prototype", "toString", "valueOf"),
+            "字段标识须以字母开头且唯一",
+        )
+        keys.add(key)
+        text(field["label"], "字段名", 40)
+        kind = field["type"]
+        check(kind in ["单行", "多行", "金额", "日期", "单选", "附件"], "字段类型错误")
+        check(
+            type(field["required"]) is bool
+            and set(field) <= {"key", "label", "type", "required", "options", "limit"},
+            "只支持顺序表单，请检查字段配置",
+        )
+        if kind == "单选":
+            values = field["options"]
+            check(
+                isinstance(values, list)
+                and 2 <= len(values) <= 20
+                and len(set(values)) == len(values)
+                and all(text(v, "选项", 40) for v in values),
+                "请提供至少两个不同选项",
+            )
+        if kind in ("单行", "多行"):
+            check(
+                type(field["limit"]) is int and 1 <= field["limit"] <= 2000,
+                "字数范围为 1 至 2000",
+            )
+    check(2 <= len(t["nodes"]) <= 12, "请配置 2 至 12 个顺序节点")
+    # 逐步检查审批人，避免提交后找不到人处理。
+    names = set()
+    for node in t["nodes"]:
+        name = text(node["name"], "节点名称", 40)
+        check(
+            name not in names and set(node) <= {"name", "rule", "target"},
+            "节点名称须唯一，仅支持顺序审批",
+        )
+        names.add(name)
+        check(node["rule"] in ["部门负责人", "指定用户"], "请选择审批人规则")
+        if node["rule"] == "指定用户":
+            u = db.person(node.get("target"))
+            check(
+                u
+                and u["enabled"]
+                and u["dept_enabled"]
+                and set(u["roles"]) - {"系统管理员"},
+                "指定审批人无效",
+            )
+        else:
+            target = t.get("department_id")
+            for d in db.all(
+                "SELECT * FROM department WHERE enabled AND (? IS NULL OR id=?)",
+                target,
+                target,
+            ):
+                u = db.person(d["manager_id"])
+                check(
+                    u and u["enabled"] and "部门负责人" in u["roles"],
+                    d["name"] + "缺少负责人",
+                )
