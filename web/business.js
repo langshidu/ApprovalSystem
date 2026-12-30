@@ -95,3 +95,40 @@ export const BusinessForm={
   </template>
   <label>备注<textarea v-model="f.note" maxlength="500"></textarea></label><file-box :item="f" :files="files"/>`
 }
+
+export const BusinessDetail={
+  props:['a'],
+  setup:p=>({f:computed(()=>p.a.form),s:computed(()=>p.a.snapshot),yuan,fen,diff}),
+  template:`<h3>{{a.kind}}详情</h3><p>{{f.purpose}}</p>
+  <template v-if="a.kind==='采购'">
+    <p>{{f.project||a.department}}　期望到货 {{f.arrival}}　预算上限 {{yuan(s.budget)}}　预计总额 {{yuan(s.estimated)}}</p>
+    <fieldset v-for="x in f.items"><legend>{{x.name}} · {{x.spec}} · {{x.qty}}{{x.unit}}</legend>
+      <p>预计单价 {{x.price}} 元　预计小计 {{yuan(fen(x.price)*x.qty)}}</p>
+      <div class="notice" v-for="(q,i) in x.quotes">
+        <strong>{{x.selected===i?'拟选 · ':''}}{{q.vendor}}</strong>
+        <span>{{q.date}}　单价 {{q.price}} 元　差价 {{yuan(diff(x,i))}}</span>
+        <a v-if="q.url" :href="q.url" target="_blank" rel="noreferrer">商品链接</a>
+        <file-links :ids="q.files" :a="a"/>
+      </div>
+      <p v-if="x.quotes.length===1" class="warn">单一来源：{{x.single}}</p>
+      <p>选择理由：{{x.reason}}</p>
+    </fieldset>
+  </template>
+  <template v-else-if="a.kind==='差旅'">
+    <p>{{f.origin}} → {{f.destination}}　{{f.transport}}　{{f.start}} 至 {{f.end}}　共 {{s.days}} 个自然日</p>
+    <p>同行：{{s.companions.join('、')||'无'}}　交通 {{f.fare}} 元　住宿 {{f.hotel}} 元　其他 {{f.other}} 元</p>
+  </template>
+  <template v-else>
+    <div v-if="s.related" class="meta">关联{{s.related.kind}}：{{s.related.title}} · {{s.related.application_no}}<br>
+      <template v-if="s.related.kind==='差旅'">{{s.related.origin}} → {{s.related.destination}}　{{s.related.start}} 至 {{s.related.end}}<br></template>
+      {{s.related.purpose}}　核准 {{yuan(s.related.total)}}　此前已报 {{yuan(s.used)}}</div>
+    <p v-else>独立报销：{{f.independent}}</p>
+    <p v-if="s.over" class="warn">超预算：{{f.over}}</p>
+    <div v-for="x in f.items" class="sub">
+      <strong>{{x.category}}　{{x.amount}} 元</strong>　{{x.date}}　{{x.memo}}
+      <p v-if="x.exception" class="warn">无票支出：{{x.reason}}</p>
+      <p v-else>票号：{{x.number||'未填写'}}　票面金额 {{x.face}} 元 <file-links :ids="x.files" :a="a"/></p>
+    </div>
+  </template>
+  <p v-if="f.note">备注：{{f.note}}</p>`
+}
