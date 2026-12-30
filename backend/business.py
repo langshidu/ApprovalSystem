@@ -275,3 +275,28 @@ def resolve(db, uid, role=None):
         )
     check(set(u["roles"]) - {"系统管理员"}, "请另行授予业务权限")
     return u["id"], u["name"]
+
+
+def validate(db, a):
+    from custom.workflow import validate_custom
+
+    kind, aid, f = a["kind"], a["id"], a["form"]
+    text(a["title"], "申请标题", 80)
+    cfg = db.config()
+    if kind == "自定义":
+        return validate_custom(db, f)
+    text(f.get("purpose"), "事由", 1000)
+    if kind == "采购":
+        total, info = purchase(db, aid, f, cfg)
+    elif kind == "差旅":
+        total, info = travel(db, aid, f)
+    else:
+        total, info = expense(db, aid, f, cfg)
+    path = [("部门审核", *resolve(db, db.me["manager_id"], "部门负责人"))]
+    if kind == "采购":
+        path.append(("采购复核", *resolve(db, cfg["buyer"], "采购审批人")))
+    if kind == "报销":
+        path.append(("财务审核", *resolve(db, cfg["finance"], "财务审批人")))
+    if kind == "差旅" or total >= money(cfg["threshold"]):
+        path.append(("负责人审批", *resolve(db, cfg["chief"], "企业负责人")))
+    return total, {**info, "rules": cfg}, path
