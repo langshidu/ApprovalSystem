@@ -76,3 +76,17 @@ export const TemplateEditor={
     <div class="actions"><el-button type="primary" native-type="submit">保存新版本</el-button><el-button @click="edit=null">取消</el-button></div>
   </form>`
 }
+// 按字段类型显示输入框、选项或上传按钮。
+export const CustomForm={
+  props:['form','definition','files'],
+  template:`<template v-if="definition"><p>{{definition.description}} · v{{definition.version}}</p>
+    <div v-for="x in definition.fields">
+      <file-box v-if="x.type==='附件'" :label="x.label+(x.required?' *':'')" :item="form.values[x.key]" :files="files"/>
+      <label v-else>{{x.label}}{{x.required?' *':''}}
+        <textarea v-if="x.type==='多行'" :required="x.required" :maxlength="x.limit" v-model="form.values[x.key]"></textarea>
+        <select v-else-if="x.type==='单选'" :required="x.required" v-model="form.values[x.key]"><option value="">请选择</option><option v-for="o in x.options">{{o}}</option></select>
+        <input v-else :type="x.type==='日期'?'date':'text'" :inputmode="x.type==='金额'?'decimal':'text'" :required="x.required" :maxlength="x.limit" v-model="form.values[x.key]">
+      </label>
+    </div><p>审批路径：{{definition.nodes.map(x=>x.name).join(' → ')}}</p></template>
+    <p v-else class="warn">原模板已停用，请从发起申请中选择启用版本。</p>`
+}
