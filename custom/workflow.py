@@ -182,3 +182,11 @@ def listing(manage: bool = False, db=Depends(session)):
         db.me["department_id"],
     )
     return [definition(db, x["id"]) for x in ids]
+
+
+@router.post("")
+def save(p: dict, db=Depends(session)):
+    db.admin()
+    tid = create(db, p)
+    db.log("保存模板版本", f"{tid} · {p['name']}")
+    return {"id": tid}
