@@ -90,3 +90,11 @@ export const CustomForm={
     </div><p>审批路径：{{definition.nodes.map(x=>x.name).join(' → ')}}</p></template>
     <p v-else class="warn">原模板已停用，请从发起申请中选择启用版本。</p>`
 }
+// 查看旧申请时，显示提交当天用的模板。
+export const CustomDetail={
+  props:['a'],
+  template:`<h3>{{a.snapshot.template.name}} · v{{a.snapshot.template.version}}</h3>
+  <p v-for="x in a.snapshot.template.fields"><strong>{{x.label}}：</strong>
+    <file-links v-if="x.type==='附件'" :ids="a.form.values[x.key]?.files" :a="a"/>
+    <span v-else>{{a.form.values[x.key]||'—'}}</span></p>`
+}
