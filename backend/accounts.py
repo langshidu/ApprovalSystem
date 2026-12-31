@@ -121,8 +121,19 @@ def me(db=Depends(session)):
         "csrf": db.csrf,
         "quotes": cfg["quotes"],
         "exceptions": cfg["exceptions"],
+        "mail_enabled": bool(
+            db.one("SELECT user_id FROM mail_opt_in WHERE user_id=?", db.uid)
+        ),
+        "mail_ready": bool(os.getenv("SMTP_HOST")),
+        "mail_status": db.one(
+            """SELECT q.sent_at,q.attempts,q.error FROM mail_queue q
+            JOIN notification n ON n.id=q.notice_id WHERE n.user_id=? ORDER BY q.notice_id DESC LIMIT 1""",
+            db.uid,
+        ),
         "people": db.all(
-            "SELECT id,name,department_id FROM user WHERE enabled=1 ORDER BY id"
+            """SELECT id,name,department_id,EXISTS(SELECT 1 FROM user_role r
+               WHERE r.user_id=user.id AND r.code<>'系统管理员') can_approve
+               FROM user WHERE enabled=1 ORDER BY id"""
         ),
     }
 
@@ -130,6 +141,17 @@ def me(db=Depends(session)):
 @router.put("/me")
 def profile(p: dict, db=Depends(session)):
     db.sql("UPDATE user SET email=? WHERE id=?", email(p.get("email")), db.uid)
+    if p.get("mail_enabled") is True:
+        check(os.getenv("SMTP_HOST"), "请先配置邮件服务器")
+        db.sql("INSERT OR IGNORE INTO mail_opt_in VALUES(?)", db.uid)
+    elif p.get("mail_enabled") is False:
+        db.sql("DELETE FROM mail_opt_in WHERE user_id=?", db.uid)
+    if p.get("mail_enabled") is False or db.me["email"] != p["email"].strip():
+        db.sql(
+            """DELETE FROM mail_queue WHERE sent_at IS NULL AND notice_id IN
+            (SELECT id FROM notification WHERE user_id=?)""",
+            db.uid,
+        )
     if p.get("password"):
         check(8 <= len(p["password"]) <= 128, "密码须为 8 至 128 位")
         try:

@@ -1,11 +1,18 @@
 services:
   approval:
     build: .
-    image: bs-approval:1.0
+    image: bs-approval:2.0
     ports:
-      - "127.0.0.1:${APP_PORT:-18730}:8000"
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-18730}:8000"
     environment:
       DEMO_PASSWORD: ${DEMO_PASSWORD:-Study2026!}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_MODE: ${SMTP_MODE:-ssl}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
     volumes:
       - approval_data:/data
     healthcheck:
