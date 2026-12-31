@@ -1,6 +1,14 @@
 {
-  "name":"approval-office",
-  "version":"1.0.0",
-  "private":true,
-  "dependencies":{"vue":"3.5.13","element-plus":"2.9.10","@element-plus/icons-vue":"2.3.1"}
+  "name": "approval-office",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@element-plus/icons-vue": "2.3.1",
+    "@tesseract.js-data/chi_sim": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "element-plus": "2.9.10",
+    "pdfjs-dist": "4.10.38",
+    "tesseract.js": "6.0.1",
+    "vue": "3.5.13"
+  }
 }
