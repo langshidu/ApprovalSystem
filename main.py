@@ -1,22 +1,31 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from urllib.parse import urlsplit
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
-from backend import accounts, flow
+from backend import accounts, flow, stages
 from backend.store import initialize, ROOT
+from backend.reminders import worker
 from custom import workflow
 
 
 @asynccontextmanager
 async def lifespan(app):
     initialize()
-    yield
+    reminders = asyncio.create_task(worker())
+    try:
+        yield
+    finally:
+        reminders.cancel()
+        with suppress(asyncio.CancelledError):
+            await reminders
 
 
 app = FastAPI(title="企业审批系统", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.include_router(accounts.router)
 app.include_router(flow.router)
+app.include_router(stages.router)
 app.include_router(workflow.router)
 
 

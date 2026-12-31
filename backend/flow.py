@@ -7,10 +7,12 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, UploadFile, Response
 from backend.store import now, check, text, dump, digest, session, once
 from backend.business import KINDS, validate, files_of
+from backend.reminders import notify
+from backend.stages import TASKS, create_tasks, deadline, participant, plan, vote
 
 router = APIRouter(prefix="/api")
 BASE = """SELECT a.*,u.name applicant,d.name department,
- (SELECT t.approver_name FROM approval_task t WHERE t.instance_id=a.id AND t.status='待审批') current_name
+ (SELECT group_concat(t.approver_name,' / ') FROM approval_task t WHERE t.instance_id=a.id AND t.status='待审批') current_name
  FROM application a JOIN user u ON u.id=a.applicant_id JOIN department d ON d.id=a.department_id """
 
 
@@ -230,9 +232,7 @@ def delete(aid: int, version: int, db=Depends(session)):
 @router.get("/applications/{aid}")
 def details(aid: int, db=Depends(session)):
     a = read(db, aid)
-    a["tasks"] = db.all(
-        "SELECT * FROM approval_task WHERE instance_id=? ORDER BY seq", aid
-    )
+    a["tasks"] = db.all(TASKS + "WHERE t.instance_id=? ORDER BY t.seq", aid)
     a["logs"] = db.all(
         "SELECT l.*,u.name FROM audit_log l JOIN user u ON u.id=l.actor_id WHERE application_id=? ORDER BY l.id",
         aid,
@@ -249,17 +249,6 @@ def details(aid: int, db=Depends(session)):
     return a
 
 
-def notify(db, a, uid, content):
-    db.sql(
-        "INSERT INTO notification VALUES(NULL,?,?,?,?,NULL,?)",
-        uid,
-        a["id"],
-        a["title"] + " · " + content,
-        a["version"],
-        now(),
-    )
-
-
 @router.post("/applications/{aid}/submit")
 def submit(aid: int, p: dict, db=Depends(session)):
     def apply():
@@ -268,8 +257,13 @@ def submit(aid: int, p: dict, db=Depends(session)):
         total, snapshot, path = validate(db, a)
         check(path and all(uid != db.uid for _, uid, _ in path), "审批人与申请人冲突")
         # 记下提交时的部门和审批人，后续人员变动不影响这张申请。
+        minutes, steps = plan(db, a["kind"], path)
         snapshot.update(
-            applicant=db.me["name"], department=db.me["department"], path=path
+            applicant=db.me["name"],
+            department=db.me["department"],
+            path=path,
+            stages=steps,
+            minutes=minutes,
         )
         stamp = now()
         a["version"] += 1
@@ -290,18 +284,8 @@ def submit(aid: int, p: dict, db=Depends(session)):
             dump(snapshot),
             stamp,
         )
-        for i, (label, user, name) in enumerate(path, 1):
-            db.sql(
-                "INSERT INTO approval_task VALUES(NULL,?,?,?,?,?,?,NULL,NULL)",
-                aid,
-                i,
-                label,
-                user,
-                name,
-                "待审批" if i == 1 else "等待",
-            )
+        create_tasks(db, a, steps, minutes)
         db.log("提交申请", "", a, "申请", "审批中")
-        notify(db, a, path[0][1], "新待办")
         return {"id": aid, "version": a["version"]}
 
     return once(db, "submit/" + str(aid), p, apply)
@@ -312,27 +296,14 @@ def advance(db, a, task, action, opinion):
     a["version"] += 1
     aid = a["id"]
     if action == "撤回":
-        state = "已撤回"
-        notify(db, a, task["approver_id"], "申请已撤回")
-        db.sql("UPDATE approval_task SET handled_at=? WHERE id=?", stamp, task["id"])
+        state = message = "已撤回"
+        for row in db.all(
+            "SELECT * FROM approval_task WHERE instance_id=? AND status='待审批'", aid
+        ):
+            notify(db, a, row["approver_id"], "申请已撤回")
+            db.sql("UPDATE approval_task SET handled_at=? WHERE id=?", stamp, row["id"])
     else:
-        state = "已驳回" if action == "驳回" else "已通过"
-        db.sql(
-            "UPDATE approval_task SET status=?,opinion=?,handled_at=? WHERE id=?",
-            "已" + action,
-            opinion,
-            stamp,
-            task["id"],
-        )
-        nxt = db.one(
-            "SELECT * FROM approval_task WHERE instance_id=? AND seq=?",
-            aid,
-            task["seq"] + 1,
-        )
-        if action == "同意" and nxt:
-            state = "审批中"
-            db.sql("UPDATE approval_task SET status='待审批' WHERE id=?", nxt["id"])
-            notify(db, a, nxt["approver_id"], "新待办")
+        state, message = vote(db, a, task, action, opinion, stamp)
     if state != "审批中":
         db.sql("UPDATE approval_instance SET ended_at=? WHERE id=?", stamp, aid)
         db.sql(
@@ -352,12 +323,7 @@ def advance(db, a, task, action, opinion):
         "UPDATE application SET version=?,status=? WHERE id=?", a["version"], state, aid
     )
     db.log(action, opinion, a, task["name"], state)
-    notify(
-        db,
-        a,
-        a["applicant_id"],
-        task["name"] + "已通过" if state == "审批中" else state,
-    )
+    notify(db, a, a["applicant_id"], message)
     return {"id": aid, "status": state}
 
 
@@ -373,16 +339,63 @@ def withdraw(aid: int, p: dict, db=Depends(session)):
     return once(db, "withdraw/" + str(aid), p, apply)
 
 
+def pending(db, tid, p):
+    t = db.one(TASKS + "WHERE t.id=? AND t.approver_id=?", tid, db.uid)
+    check(t, "非本人审批任务", 403)
+    check(t["status"] == "待审批", "状态已变化，请刷新", 409)
+    a = checked(db, t["instance_id"], p, "审批中", False)
+    check(a["applicant_id"] != db.uid, "禁止自审", 403)
+    return a, t
+
+
+@router.post("/tasks/{tid}/delegate")
+def delegate(tid: int, p: dict, db=Depends(session)):
+    def apply():
+        a, t = pending(db, tid, p)
+        other = participant(db, p["user_id"])
+        uid = other["id"]
+        check(uid not in (db.uid, a["applicant_id"]), "请另选受托人")
+        check(
+            not db.one(
+                TASKS + "WHERE t.instance_id=? AND s.stage=? AND t.approver_id=?",
+                a["id"],
+                t["stage"],
+                uid,
+            ),
+            "受托人已在本轮审批中",
+        )
+        reason = text(p["reason"], "委托原因", 250)
+        db.sql(
+            "UPDATE approval_task SET approver_id=?,approver_name=? WHERE id=?",
+            uid,
+            other["name"],
+            tid,
+        )
+        deadline(db, tid)
+        a["version"] += 1
+        db.sql("UPDATE application SET version=? WHERE id=?", a["version"], a["id"])
+        db.log(
+            "委托", f"交给{other['name']}（{uid}）：{reason}", a, t["name"], "审批中"
+        )
+        notify(db, a, uid, db.me["name"] + "委托你审批")
+        change = t["name"] + "已委托给" + other["name"]
+        notify(db, a, a["applicant_id"], change)
+        for peer in db.all(
+            """SELECT approver_id FROM approval_task
+            WHERE instance_id=? AND status='待审批' AND id<>?""",
+            a["id"],
+            tid,
+        ):
+            notify(db, a, peer["approver_id"], change)
+        return {"id": a["id"]}
+
+    return once(db, "delegate/" + str(tid), p, apply)
+
+
 @router.post("/tasks/{tid}/decision")
 def decide(tid: int, p: dict, db=Depends(session)):
     def apply():
-        t = db.one(
-            "SELECT * FROM approval_task WHERE id=? AND approver_id=?", tid, db.uid
-        )
-        check(t, "非本人审批任务", 403)
-        check(t["status"] == "待审批", "状态已变化，请刷新", 409)
-        a = checked(db, t["instance_id"], p, "审批中", False)
-        check(a["applicant_id"] != db.uid, "禁止自审", 403)
+        a, t = pending(db, tid, p)
         action = p["action"]
         check(action in ("同意", "驳回"), "操作无效")
         opinion = text(
@@ -490,7 +503,11 @@ def notices(page: int = 1, db=Depends(session)):
             "SELECT count(*) FROM notification WHERE user_id=?", db.uid
         ).scalar(),
         rows=db.all(
-            "SELECT * FROM notification WHERE user_id=? ORDER BY id DESC LIMIT 10 OFFSET ?",
+            """SELECT n.*, (a.applicant_id=n.user_id OR EXISTS(
+                SELECT 1 FROM approval_task t WHERE t.instance_id=a.id AND t.approver_id=n.user_id
+                AND (t.status='待审批' OR t.handled_at IS NOT NULL))) can_open
+                FROM notification n JOIN application a ON a.id=n.application_id
+                WHERE n.user_id=? ORDER BY n.id DESC LIMIT 10 OFFSET ?""",
             db.uid,
             (page - 1) * 10,
         ),
