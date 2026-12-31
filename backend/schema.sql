@@ -61,3 +61,15 @@ CREATE TABLE IF NOT EXISTS audit_log(
 CREATE INDEX IF NOT EXISTS history ON audit_log(application_id,id);
 CREATE TABLE IF NOT EXISTS operation_request(
  user_id INTEGER REFERENCES user, request_id TEXT, payload_hash TEXT, result TEXT, PRIMARY KEY(user_id,request_id));
+CREATE TABLE IF NOT EXISTS route_policy(
+ kind TEXT PRIMARY KEY, minutes INTEGER NOT NULL, stages TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS task_stage(
+ task_id INTEGER PRIMARY KEY REFERENCES approval_task, stage INTEGER NOT NULL, mode TEXT NOT NULL,
+ minutes INTEGER NOT NULL, due_at TEXT, reminded_at TEXT);
+INSERT OR IGNORE INTO task_stage(task_id,stage,mode,minutes,due_at)
+ SELECT id,seq,'单人',1440,CASE WHEN status='待审批' THEN datetime('now','+1 day') END FROM approval_task;
+CREATE INDEX IF NOT EXISTS due_tasks ON task_stage(due_at) WHERE reminded_at IS NULL;
+CREATE TABLE IF NOT EXISTS mail_opt_in(user_id INTEGER PRIMARY KEY REFERENCES user);
+CREATE TABLE IF NOT EXISTS mail_queue(
+ notice_id INTEGER PRIMARY KEY REFERENCES notification, recipient TEXT NOT NULL, attempts INTEGER DEFAULT 0,
+ retry_at TEXT DEFAULT CURRENT_TIMESTAMP, sent_at TEXT, error TEXT);
