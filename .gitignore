@@ -15,3 +15,5 @@ web/vendor/
 *.docx
 docs/screens/
 git-log.txt
+*.keystore
+*.apk

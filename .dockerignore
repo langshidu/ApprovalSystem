@@ -9,3 +9,6 @@ docs
 tests
 *.bundle
 *.log
+android
+offline
+examples
