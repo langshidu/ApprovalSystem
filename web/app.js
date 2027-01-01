@@ -2,19 +2,24 @@ import {ref,computed,api,csrf,ElMessage,ElNotification,confirmAction,date,yuan,r
 import {BusinessForm,BusinessDetail,newBusiness} from './business.js'
 import {TemplateEditor,CustomForm,CustomDetail,customDraft} from '/custom.js'
 import {AdminPanel} from './admin.js'
+import {RouteEditor} from './routes.js'
+import {ReceiptReader} from './receipt.js'
 
 const app=Vue.createApp({
   setup(){
     const ready=ref(false),me=ref(null),view=ref('工作台'),busy=ref(false),error=ref('')
     const employee=computed(()=>me.value?.roles.includes('员工'))
     const nav=computed(()=>['工作台',...(employee.value?['发起申请']:[]),'我的申请','我的待办','已办事项','通知中心',
-      ...(me.value?.roles.includes('系统管理员')?['系统管理','流程模板']:[])])
+      ...(me.value?.roles.includes('系统管理员')?['系统管理','流程模板','流程编排']:[])])
     const kinds=['采购','差旅','报销','自定义'],statuses=['草稿','审批中','已通过','已驳回','已撤回']
     const register=ref(false),login=ref({username:'',password:''}),profile=ref({}),departments=ref([])
     const list=ref({}),filter=ref({}),stats=ref({}),notices=ref({}),noticePage=ref(1),opinion=ref('')
     const a=ref(null),template=ref(null),files=ref({}),related=ref([]),choices=ref([])
     const counters=computed(()=>[['待我审批',stats.value.pending||0],...statuses.map(s=>[s,stats.value.mine?.find(x=>x.status===s)?.n||0])])
     const currentTask=computed(()=>a.value?.tasks?.find(x=>x.status==='待审批'&&x.approver_id===me.value.id))
+    const delegates=computed(()=>me.value.people.filter(person=>person.can_approve&&
+      person.id!==a.value.applicant_id&&!a.value.tasks.some(t=>t.stage===currentTask.value?.stage&&t.approver_id===person.id)))
+    const transfer=ref(null)
     let previous='我的申请',timer,latest=null
     async function run(fn){
       if(busy.value)return
@@ -35,10 +40,10 @@ const app=Vue.createApp({
       const newest=noticePage.value===1?n.rows[0]:(await api('/notifications')).rows[0]
       if(latest!==null&&newest?.id>latest&&!newest.read_at){
         const toast=ElNotification({title:'审批通知',message:newest.content,duration:7000,
-          onClick(){toast.close();mark(newest.id,newest.application_id)}})
+          onClick(){toast.close();mark(newest.id,newest.can_open&&newest.application_id)}})
         if(view.value==='工作台')stats.value=await api('/stats')
         if(['我的待办','我的申请','工作台'].includes(view.value))await loadList(list.value.page||1)
-        if(view.value==='详情'&&a.value.id===newest.application_id)await show(a.value.id)
+        if(view.value==='详情'&&a.value.id===newest.application_id)await show(a.value.id,true)
       }
       latest=newest?.id||0
     }
@@ -49,7 +54,10 @@ const app=Vue.createApp({
       if(name==='工作台')stats.value=await api('/stats')
       if(['工作台','我的申请','我的待办','已办事项'].includes(name))await loadList()
       if(name==='通知中心'){noticePage.value=1;await poll()}
-      if(name==='个人信息')profile.value={email:me.value.email}
+      if(name==='个人信息'){
+        me.value=await api('/me')
+        profile.value={email:me.value.email,mail_enabled:me.value.mail_enabled}
+      }
       if(name==='发起申请'){
         choices.value=[{name:'采购申请',kind:'采购',description:'采购明细与供应商比价'},
           {name:'差旅申请',kind:'差旅',description:'行程安排与费用预算'},
@@ -64,6 +72,12 @@ const app=Vue.createApp({
       await poll()
       clearInterval(timer)
       timer=setInterval(()=>poll().catch(()=>{}),5000)
+      const id=new URLSearchParams(location.search).get('application')
+      if(id&&/^\d+$/.test(id)){
+        history.replaceState(null,'','/')
+        previous='通知中心'
+        await show(id)
+      }
     }
     async function boot(){
       try{
@@ -86,7 +100,7 @@ const app=Vue.createApp({
     })
     const logout=()=>run(async()=>{await api('/auth/logout',{});location.reload()})
     const profileSave=()=>run(async()=>{
-      await api('/me',profile.value,'PUT');me.value=await api('/me');profile.value={email:me.value.email}
+      await api('/me',profile.value,'PUT');await navigate('个人信息')
       ElMessage.success('个人信息已保存')
     })
     async function edit(row,def){
@@ -102,10 +116,12 @@ const app=Vue.createApp({
       previous='发起申请'
       await edit({title:'',kind:item.kind||'自定义',form:item.kind?newBusiness(item.kind):customDraft(item),key:requestId()},item.kind?null:item)
     })
-    async function show(id){
+    async function show(id,refresh=false){
       const row=await api('/applications/'+id)
       if(row.status==='草稿')return edit(row)
-      a.value=row;view.value='详情';opinion.value='';window.scrollTo(0,0)
+      a.value=row;view.value='详情'
+      if(!refresh){opinion.value='';window.scrollTo(0,0)}
+      if(!currentTask.value)transfer.value=null
     }
     const open=id=>run(async()=>{previous=view.value;await show(id)})
     const go=(name,state)=>run(()=>navigate(name,state))
@@ -140,6 +156,14 @@ const app=Vue.createApp({
       await api(`/tasks/${currentTask.value.id}/decision`,{version:a.value.version,action,opinion:opinion.value,request_id:requestId()})
       await show(a.value.id);ElMessage.success('审批已记录')
     })
+    const delegate=()=>run(async()=>{
+      const t=currentTask.value
+      if(!transfer.value?.user_id||!transfer.value.reason.trim())throw Error('请选择受托人并填写原因')
+      await api(`/tasks/${t.id}/delegate`,{...transfer.value,version:a.value.version,request_id:requestId()})
+      transfer.value=null
+      await navigate('我的待办')
+      ElMessage.success('已委托，待办已移交')
+    })
     const copy=()=>run(async()=>{
       const {title,form,id,kind}=a.value
       const result=await api('/applications',{title,form,kind,source_id:id,request_id:requestId()})
@@ -151,11 +175,12 @@ const app=Vue.createApp({
     })
     return {ready,me,view,busy,error,nav,register,login,departments,authenticate,logout,profile,profileSave,employee,
       go,back,open,list,filter,stats,counters,notices,noticePage,poll,mark,kinds,statuses,search:n=>run(()=>loadList(n)),
-      opinion,a,template,files,related,choices,currentTask,start,save,remove,withdraw,decision,copy,date,yuan,fileUrl,uploading}
+      opinion,a,template,files,related,choices,currentTask,start,save,remove,withdraw,decision,copy,date,yuan,fileUrl,uploading,
+      delegates,delegate,transfer}
   }
 })
 app.use(ElementPlus)
 for(const [name,component] of Object.entries({DocumentChecked:ElementPlusIconsVue.DocumentChecked,FileBox,FileLinks,
-    BusinessForm,BusinessDetail,TemplateEditor,CustomForm,CustomDetail,AdminPanel}))app.component(name,component)
+    BusinessForm,BusinessDetail,TemplateEditor,CustomForm,CustomDetail,AdminPanel,RouteEditor,ReceiptReader}))app.component(name,component)
 app.config.errorHandler=e=>{if(e?.message){ElMessage.error(e.message);console.error(e)}}
 app.mount('#app')

@@ -86,6 +86,7 @@ export const BusinessForm={
       <template v-else>
         <div class="grid"><label>票据号码（选填）<input v-model="x.number"></label>${amount('票面金额合计','x.face')}</div>
         <file-box :item="x" :files="files" label="票据文件"/>
+        <receipt-reader v-for="id in x.files" :key="id" :file="files[id]" :item="x"/>
       </template>
       <button class="link" type="button" v-if="f.items.length>1" @click="f.items.splice(i,1)">移除明细</button>
     </fieldset>

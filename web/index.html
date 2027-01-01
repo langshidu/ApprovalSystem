@@ -72,7 +72,7 @@
       </template>
       <template v-if="view==='通知中心'">
         <div class="heading"><h2>通知中心 · {{notices.unread}} 条未读</h2><el-button @click="mark(0)">全部已读</el-button></div>
-        <div class="notice" v-for="n in notices.rows"><button class="link" @click="mark(n.id,n.application_id)">{{n.read_at?'':'● '}}{{n.content}}</button><small>{{date(n.created_at)}}</small></div>
+        <div class="notice" v-for="n in notices.rows"><button class="link" @click="mark(n.id,n.can_open&&n.application_id)">{{n.read_at?'':'● '}}{{n.content}}{{n.can_open?'':'（已委托）'}}</button><small>{{date(n.created_at)}}</small></div>
         <p v-if="!notices.count" class="empty">暂无通知</p>
         <el-pagination v-if="notices.count>10" :current-page="noticePage" :total="notices.count" :pager-count="5" layout="prev,pager,next" @current-change="n=>{noticePage=n;poll()}"></el-pagination>
       </template>
@@ -81,6 +81,9 @@
         <p>{{me.name}}（{{me.username}}）　{{me.department}}　{{me.roles.join(' / ')}}</p>
         <form class="profile" @submit.prevent="profileSave">
           <label>邮箱<input v-model="profile.email" required type="email"></label>
+          <label><input type="checkbox" v-model="profile.mail_enabled" :disabled="!me.mail_ready&&!profile.mail_enabled"> 接收审批邮件</label>
+          <p v-if="!me.mail_ready"><small>邮件服务器未配置</small></p>
+          <p v-else-if="me.mail_status"><small>最近邮件：{{me.mail_status.sent_at?'已发送 '+date(me.mail_status.sent_at):me.mail_status.attempts>=3?'发送失败':me.mail_status.error?'等待重试':'待发送'}}</small></p>
           <label>原密码<input type="password" autocomplete="current-password" v-model="profile.old"></label>
           <label>新密码<input type="password" minlength="8" autocomplete="new-password" v-model="profile.password" placeholder="留空保留原密码"></label>
           <el-button type="primary" native-type="submit">保存</el-button>
@@ -109,7 +112,10 @@
         <div class="meta"><strong :class="a.status">{{a.status}}</strong>　{{a.application_no}}　{{a.applicant}} / {{a.department}}　{{date(a.submitted_at)}}　{{yuan(a.total)}}</div>
         <p v-if="a.source_no">来源申请：{{a.source_no}}</p>
         <h3>审批进度</h3>
-        <div class="steps"><div v-for="t in a.tasks" :class="{current:t.status==='待审批'}"><b>{{t.seq}}. {{t.name}}</b>　{{t.approver_name}} · {{t.status}}</div></div>
+        <div class="steps"><div v-for="t in a.tasks" :key="t.id" :class="{current:t.status==='待审批'}">
+          <b>{{t.stage}}. {{t.name}}{{t.mode==='单人'?'':' · '+t.mode}}</b>　{{t.approver_name}} · {{t.status}}
+          <small v-if="t.status==='待审批'"> {{t.reminded_at?'已催办 '+date(t.reminded_at):'截止 '+date(t.due_at)}}</small>
+        </div></div>
         <custom-detail v-if="a.kind==='自定义'" :a="a"></custom-detail>
         <business-detail v-else :a="a"></business-detail>
         <template v-if="a.attachments.length">
@@ -122,12 +128,22 @@
         <div class="actions" v-if="currentTask">
           <input aria-label="审批意见" v-model="opinion" placeholder="审批意见（驳回必填）" maxlength="500">
           <el-button type="primary" @click="decision('同意')">同意</el-button><el-button type="danger" plain @click="decision('驳回')">驳回</el-button>
+          <el-button @click="transfer={user_id:null,reason:''}">委托</el-button>
         </div>
+        <el-dialog title="委托审批" :model-value="!!transfer" @close="transfer=null" v-if="transfer&&currentTask">
+          <label>受托人<select v-model="transfer.user_id"><option :value="null" disabled>请选择</option>
+            <option v-for="u in delegates" :value="u.id">{{u.name}} · {{departments.find(d=>d.id===u.department_id)?.name}}</option>
+          </select></label>
+          <label>委托原因<textarea v-model.trim="transfer.reason" maxlength="250"></textarea></label>
+          <template #footer><el-button @click="transfer=null">取消</el-button>
+            <el-button type="primary" :loading="busy" @click="delegate">确认委托</el-button></template>
+        </el-dialog>
         <div class="actions" v-if="me.id===a.applicant_id&&['审批中','已撤回','已驳回'].includes(a.status)">
           <el-button v-if="a.status==='审批中'" @click="withdraw">撤回申请</el-button><el-button v-else @click="copy">复制为新草稿</el-button>
         </div>
       </template>
       <admin-panel v-if="view==='系统管理'" :me="me"></admin-panel>
+      <route-editor v-if="view==='流程编排'" :me="me" :kinds="kinds" :departments="departments"></route-editor>
       <template-editor v-if="view==='流程模板'" :me="me" :departments="departments"></template-editor>
     </main>
   </template>
