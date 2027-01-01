@@ -88,7 +88,10 @@ def info(i, c=None):
 
 def decision(i, c, action="同意", opinion=""):
     a = info(i, c)
-    task = next(t for t in a["tasks"] if t["status"] == "待审批")
+    who = ok(c.get("/api/me"))["id"]
+    task = next(
+        t for t in a["tasks"] if t["status"] == "待审批" and t["approver_id"] == who
+    )
     return call(
         c, f"tasks/{task['id']}/decision", a["version"], action=action, opinion=opinion
     )
@@ -453,6 +456,107 @@ def test_retry_does_not_duplicate_notifications():
     for client in (chief, staff):
         rows = ok(client.get("/api/notifications"))["rows"]
         assert sum(n["application_id"] == i for n in rows) == 1
+
+
+@pytest.fixture
+def route():
+    path = "/api/admin/routes/差旅"
+    original = ok(admin.get("/api/admin/routes"))["差旅"]
+
+    def configure(mode):
+        rule = dict(minutes=1, stages=[dict(mode=mode, name="联合审核", users=[5, 8])])
+        ok(admin.put(path, json=rule))
+        i = new("差旅", travel())
+        ok(submit(i))
+        ok(decision(i, lead))
+        return i
+
+    yield configure
+    ok(admin.put(path, json=original))
+
+
+def test_joint_and_snapshot(route):
+    i = route("会签")
+    ok(admin.put("/api/admin/routes/差旅", json=dict(minutes=60, stages=[])))
+    assert info(i)["snapshot"]["minutes"] == 1
+    ok(decision(i, office))
+    assert info(i)["current_name"] == "陈洁"
+    assert chief.get(f"/api/applications/{i}").status_code == 404
+    ok(decision(i, finance))
+    ok(decision(i, chief))
+    assert info(i)["status"] == "已通过"
+    j = route("会签")
+    ok(decision(j, finance, "驳回", "预算不足"))
+    assert info(j)["status"] == "已驳回"
+    assert info(j)["tasks"][2]["status"] == "已取消"
+
+
+def test_any_vote(route):
+    i = route("或签")
+    ok(decision(i, office))
+    assert info(i)["tasks"][1]["status"] == "已取消"
+    ok(decision(i, chief))
+    j = route("或签")
+    ok(decision(j, office, "驳回", "日期未定"))
+    assert info(j)["current_name"] == "陈洁"
+    ok(decision(j, finance, "驳回", "手续待补"))
+    assert info(j)["status"] == "已驳回"
+
+
+def test_delegate_and_withdraw(route):
+    i = route("会签")
+    task = info(i)["tasks"][1]
+    path = f"tasks/{task['id']}/delegate"
+    for user in (1, 5, 8, 9):
+        assert call(finance, path, 3, user_id=user, reason="出差").status_code == 422
+    ok(call(finance, path, 3, user_id=6, reason="出差"))
+    assert finance.get(f"/api/applications/{i}").status_code == 404
+    assert not ok(finance.get("/api/notifications"))["rows"][0]["can_open"]
+    assert ok(buyer.get("/api/notifications"))["rows"][0]["can_open"]
+    assert "出差" in info(i, buyer)["logs"][-1]["opinion"]
+    ok(decision(i, buyer))
+    ok(call(staff, f"applications/{i}/withdraw", 5))
+    assert all(t["status"] != "待审批" for t in info(i)["tasks"])
+
+
+def test_remind_once(route):
+    from backend.reminders import remind
+
+    i = route("或签")
+    with engine.begin() as conn:
+        Store(conn).sql(
+            """UPDATE task_stage SET due_at=datetime('now','-1 minute')
+            WHERE task_id IN (SELECT id FROM approval_task WHERE instance_id=?)""",
+            i,
+        )
+    remind()
+    remind()
+    assert len([t for t in info(i)["tasks"] if t["reminded_at"]]) == 2
+    for client in (office, finance):
+        messages = ok(client.get("/api/notifications"))["rows"]
+        assert (
+            sum(n["application_id"] == i and "超时" in n["content"] for n in messages)
+            == 1
+        )
+
+
+def test_mail_error_does_not_lose_notice(monkeypatch):
+    from backend import reminders
+
+    monkeypatch.setenv("SMTP_HOST", "localhost")
+    data = dict(email="lead@example.test", mail_enabled=True)
+    ok(lead.put("/api/me", json=data))
+    i = new("差旅", travel())
+    ok(submit(i))
+
+    def fail(row):
+        raise OSError("邮件服务离线")
+
+    monkeypatch.setattr(reminders, "send_mail", fail)
+    reminders.deliver()
+    assert ok(lead.get("/api/me"))["mail_status"]["error"] == "OSError"
+    assert ok(lead.get("/api/notifications"))["rows"][0]["application_id"] == i
+    ok(lead.put("/api/me", json={**data, "mail_enabled": False}))
 
 
 def test_T16_paging_benchmark():

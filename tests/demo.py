@@ -272,7 +272,7 @@ def walkthrough():
     toast.locator(".el-notification__content").click()
     expect(page.locator(".steps")).to_contain_text("林青 · 待审批")
     wait(1200)
-    page.set_viewport_size({"width": 1280, "height": 850})
+    page.set_viewport_size(size)
     approve("office", title)
     expect(page.locator(".meta").first).to_contain_text("已通过")
     shot("custom-approved")
@@ -292,7 +292,7 @@ def walkthrough():
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(channel="chrome", headless=True)
-    size = dict(width=1280, height=850)
+    size = dict(width=390, height=844) if "--mobile" in sys.argv else dict(width=1280, height=850)
     ctx = browser.new_context(
         viewport=size,
         locale="zh-CN",
